@@ -22,7 +22,7 @@ A company's domain is its `accountKey`; if you only have a name, find it first w
 
 | Question | Call | Answer |
 |---|---|---|
-| "Is the customer waiting on us? since when?" | `await c.awaitingReply()` | `waiting`, `since`, `hoursWaiting`, last customer message and our last visible reply |
+| "Is the customer waiting on us? since when?" | `await c.awaitingReply()` | `awaiting` (true/false), `waitingSince`, `hoursWaiting`, `unansweredCustomerMessages`, the last customer message and our last visible reply |
 | "How many open cases does this company have?" | `await c.accountOpenCases()` | open / pending / escalated counts and the cases |
 | "Is it escalated?" | `await c.isEscalated()` | open at urgent or high priority |
 | "How long has it been open?" | `await c.age()` | `daysOpen`, `daysSinceUpdate`, `waitingOn` |
