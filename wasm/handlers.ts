@@ -12,7 +12,7 @@
 import { Entity } from "@embabel/realm-types";
 import { CAP, num, read, text, uncapped } from "./read.ts";
 
-const COMPANY = "MATCH (:ChatwootCompanyCases {accountKey: $account})-[:HAS_CASE]->(c:ChatwootConversation)";
+const COMPANY = "MATCH (company:ChatwootCompanyCases {accountKey: $account})-[:HAS_CASE]->(c:ChatwootConversation)";
 
 /* The case's company and its number, without which it cannot be read again through its company. */
 function located(self: { id?: unknown; accountKey?: unknown }): { account: string; id: number } {
@@ -45,7 +45,7 @@ export class ChatwootConversation extends Entity {
     const { account, id } = located(this);
     const rows = await read(this.gateway, `conversation ${id}'s thread`,
       `${COMPANY} WHERE c.id = $id
-       OPTIONAL MATCH (c)-[:HAS_MESSAGE]->(m:ChatwootMessage)
+       OPTIONAL MATCH (c:ChatwootConversation)-[:HAS_MESSAGE]->(m:ChatwootMessage)
        RETURN c.status AS status, c.waitingSince AS waitingSince, m.id AS messageId, m.messageType AS messageType,
               m.internal AS internal, m.sentAt AS sentAt, m.body AS body
        ORDER BY messageId LIMIT ${CAP}`, { account, id });
