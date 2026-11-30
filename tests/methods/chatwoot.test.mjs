@@ -50,3 +50,19 @@ test("the account's open caseload: open first, this case marked, escalations cou
 test("a case with no accountKey says why it cannot be read again", async () => {
   await assert.rejects(() => instance(ChatwootConversation, { id: 7 }, stubGateway([])).awaitingReply(), /has no accountKey/);
 });
+
+test("the compiled tier's commands are carried over with the same Chatwoot calls", async () => {
+  const g = stubGateway([], { __apis: { chatwoot: { chatwootConversationAssign: {}, chatwootMessageCreate: { id: 77 } } } });
+  const c = instance(ChatwootConversation, { id: 7, accountKey: "acme.com" }, g);
+  assert.equal(await c.addNote("internal"), 77);
+  assert.equal(await c.reply("hello"), 77);
+  await c.assign({ teamId: 3 });
+  await c.unassign();
+  await assert.rejects(() => c.assign({}), /agentId or a teamId/);
+  assert.deepEqual(g.sent.map((s) => s.args), [
+    { conversation_id: 7, content: "internal", message_type: "outgoing", private: true },
+    { conversation_id: 7, content: "hello", message_type: "outgoing", private: false },
+    { conversation_id: 7, team_id: 3 },
+    { conversation_id: 7, assignee_id: 0 },
+  ]);
+});

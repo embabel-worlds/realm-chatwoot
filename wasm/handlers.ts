@@ -9,7 +9,7 @@
  * one company's calls and never reads the desk. Whether a case is escalated and how long it has run
  * are the business vocabulary's SupportCase.isEscalated() and age(), which this type inherits.
  */
-import { Entity } from "@embabel/realm-types";
+import { ChatwootConversationCommands } from "./commands.ts";
 import { CAP, num, read, text, uncapped } from "./read.ts";
 
 const COMPANY = "MATCH (company:ChatwootCompanyCases {accountKey: $account})-[:HAS_CASE]->(c:ChatwootConversation)";
@@ -29,7 +29,7 @@ const iso = (epoch: number | null) => (epoch === null || epoch <= 0 ? null : new
  * One Chatwoot conversation, a SupportCase. Find one company's with
  * `MATCH (:ChatwootCompanyCases {accountKey:'acme.com'})-[:HAS_CASE]->(c:ChatwootConversation) RETURN c`.
  */
-export class ChatwootConversation extends Entity {
+export class ChatwootConversation extends ChatwootConversationCommands {
   declare id: number;
   declare accountKey: string;
 
