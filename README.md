@@ -38,9 +38,12 @@ how the rest of the business finds out what they know.
   `ChatwootMessage` (`parents: [SupportMessage]`).
 - `producers/` — the desk by status, one company's cases by domain, the cases Chatwoot's search
   finds for some text, and a conversation's thread.
-- `views/` — `ChatwootOpenCases` (filterable by priority), `ChatwootCasesForCompany`,
+- `views/` — `ChatwootOpenCases` (filterable by priority), `ChatwootFindCompany` (a name or
+  fragment to candidate company names and domains, no counts), `ChatwootCasesForCompany`,
   `ChatwootCasesMentioning`, `ChatwootOpenCasesByAccount`, `ChatwootCaseCounts`,
-  `ChatwootCompanies`. All prefixed: view names resolve globally across realms.
+  `ChatwootCompanies`. All prefixed: view names resolve globally across realms. A company is its
+  domain, matched exactly: a near name is a different company with a different domain, and no
+  rows for a domain is the answer.
 - `tests/verify.sh` — ground truth from Chatwoot itself, then the traversal by the
   vocabulary's labels, then the views, then what they COST: one company without the desk door,
   a thread read whole, words found by Chatwoot's search. Exact equality, one command.
