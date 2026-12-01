@@ -42,7 +42,8 @@ how the rest of the business finds out what they know.
 - `views/` — `ChatwootOpenCases` (filterable by priority), `ChatwootFindCompany` (a name or
   fragment to candidate company names and domains, no counts), `ChatwootCasesForCompany`,
   `ChatwootCasesMentioning`, `ChatwootOpenCasesByAccount`, `ChatwootCaseCounts`,
-  `ChatwootCompanies`. All prefixed: view names resolve globally across realms. A company is its
+  `ChatwootCompanies` (cases per company, optionally over a window of the day each was opened).
+  All prefixed: view names resolve globally across realms. A company is its
   domain, matched exactly: a near name is a different company with a different domain, and no
   rows for a domain is the answer.
 - `tests/verify.sh` — ground truth from Chatwoot itself, then the traversal by the

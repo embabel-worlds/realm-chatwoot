@@ -176,15 +176,32 @@
     RETURN c.status AS status, count(c) AS cases
     ORDER BY status
 
+# Optionally over a window of the business day a case was opened (openedOn, the desk's own record,
+# not Chatwoot's row date). The bounds are written on the node, so a set bound is the plain
+# predicate, which a desk door that sends business-day bounds to Chatwoot can send, and an empty one,
+# spliced as a constant, drops out. This line's desk door sends none: a window reads the desk.
 - name: ChatwootCompanies
   description: >-
-    Every company that has ever raised a case, with its case counts. Also how many are still open
-    or pending. THE answer for "which companies does support deal with". Reading it also keys each of
-    them to the business vocabulary's CustomerAccount, which is how an account-level surface comes
-    to know about a company only support has heard of. Reads every case on the desk.
+    Cases per company, busiest first, optionally only those opened in a window of business days,
+    with each company's name beside its domain. Also how many are still open or pending. THE answer
+    for "which companies does support deal with" and "which company opened the most cases in
+    <period>". Name a company by its name, with its domain in parentheses. Reading it also keys each
+    company to the business vocabulary's CustomerAccount, which is how an account-level surface comes
+    to know about a company only support has heard of. Reads every case on the desk, window or not.
   outputLabel: SupportedCompanyRow
+  params:
+    openedFrom:
+      type: string
+      default: ""
+      description: "Only cases opened on or after this business day, YYYY-MM-DD (openedOn, the day the customer raised it). Empty = from the start."
+    openedTo:
+      type: string
+      default: ""
+      description: "Only cases opened on or before this business day, YYYY-MM-DD, inclusive. Empty = to date."
   cypher: |
     MATCH (d:ChatwootDesk {status:'all'})-[:HAS_CASE]->(c:SupportCase)
+    WHERE ($openedFrom = '' OR c.openedOn >= $openedFrom)
+      AND ($openedTo = '' OR c.openedOn <= $openedTo)
     RETURN c.accountKey AS account, c.requesterCompany AS company, count(c) AS cases,
            sum(CASE WHEN c.status IN ['open', 'pending'] THEN 1 ELSE 0 END) AS openOrPendingCases
-    ORDER BY openOrPendingCases DESC, cases DESC
+    ORDER BY cases DESC, openOrPendingCases DESC, account

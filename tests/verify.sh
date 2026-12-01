@@ -205,6 +205,36 @@ check "view: the exact name's domain is the one marked exact" "$ACCT" "$(vans "$
 V=$(view ChatwootCasesForCompany "$(jargs account "$(ct nearDomain)")")
 check "view: a near domain's cases are not the company's" "$(ct domainCases)" "$(vans "$V" 'print(len(d["data"]))')"
 
+echo "== Cw: cases per company over a window of the business day they were opened =="
+# The window is the calendar month with the most cases opened, by the business day (opened_on).
+WIN=$(python3 - "$DESKF" <<'PY'
+import json, sys, calendar, collections
+d = json.load(open(sys.argv[1]))
+months = collections.Counter(c["openedOn"][:7] for c in d["cases"] if c["openedOn"])
+m = sorted(months.items(), key=lambda kv: (-kv[1], kv[0]))[0][0]
+y, mo = map(int, m.split("-")); frm, to = f"{m}-01", f"{m}-{calendar.monthrange(y, mo)[1]:02d}"
+rows = collections.Counter((c["account"], c["company"]) for c in d["cases"] if c["openedOn"] and frm <= c["openedOn"] <= to)
+n = sum(rows.values())
+print(json.dumps({"from": frm, "to": to, "n": n, "pages": (n + 24) // 25,
+                  "rows": ",".join(sorted(f"{a}|{c}|{k}" for (a, c), k in rows.items()))}))
+PY
+)
+wt() { printf '%s' "$WIN" | python3 -c 'import json,sys; print(json.load(sys.stdin)[sys.argv[1]])' "$1"; }
+echo "  window $(wt from)..$(wt to): $(wt n) cases opened"
+V=$(view ChatwootCompanies "$(jargs openedFrom "$(wt from)" openedTo "$(wt to)")")
+check "view: cases per company opened in the window, with the company's name" "$(wt rows | shasum | cut -c1-12)" "$(vans "$V" 'print(",".join(sorted("%s|%s|%d" % (r["account"], r["company"], r["cases"]) for r in d["data"])))' | shasum | cut -c1-12)"
+check "view: cases opened in the window, summed over companies" "$(wt n)" "$(vans "$V" 'print(sum(r["cases"] for r in d["data"]))')"
+# Where the desk door sends a business-day bound to Chatwoot, a window reads the window's pages, not
+# the desk. The bound is a rule in producers/chatwoot.yml; a realm without it reads the desk.
+if grep -q 'property: openedOn, op: GREATER_THAN' "$(dirname "$0")/../producers/chatwoot.yml"; then
+  C=$(printf '%s' "$V" | python3 -c 'import json,sys; print((json.load(sys.stdin).get("metrics") or {}).get("externalCalls", ""))')
+  if [ "$C" -le "$(wt pages)" ] 2>/dev/null; then echo "  ok   ...in $C call(s), at most the window's $(wt pages) page(s)"
+  else echo "  FAIL ...in $C calls, more than the window's $(wt pages) pages: the window was not sent to Chatwoot"; fail=1; fi
+else
+  echo "  note the desk door sends no business-day bound here, so the window reads the desk"
+fi
+V=$(view ChatwootCompanies '{}')
+check "view: with no window, every case on the desk" "$ALL" "$(vans "$V" 'print(sum(r["cases"] for r in d["data"]))')"
 rm -f "$DESKF"
 
 echo "== the write verbs, against a scratch conversation =="
