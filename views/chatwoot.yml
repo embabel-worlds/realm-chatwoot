@@ -11,6 +11,12 @@
 #
 # Every row carries `caseId`, Chatwoot's own conversation number, and `url`, which opens it in
 # Chatwoot. Parameters match EXACTLY unless their description says otherwise.
+#
+# A COMPANY IS ITS DOMAIN. Every view that counts or lists a company's cases takes the domain,
+# exactly. A company whose name differs by a legal suffix ('Ltd', 'Inc'), a prefix or a code is a
+# different company with a different domain, and its cases reported as the asked one's are a wrong
+# answer that reads as a right one. A name, or part of one, goes to ChatwootFindCompany, which
+# returns candidate names and domains and no counts; the caller then asks by one exact domain.
 
 - name: ChatwootOpenCases
   description: >-
@@ -49,7 +55,8 @@
 # ChatwootOpenCases, which answered the same question by reading the whole open desk and filtering.
 - name: ChatwootCasesForCompany
   description: >-
-    One company's support cases, found by its domain. Open first and newest first, with subject,
+    One company's support cases, found by its exact domain (ChatwootFindCompany turns a name into
+    one). Open first and newest first, with subject,
     status, priority, kind, who raised it, the business days and a link. THE answer for "what has <company>
     raised", "what is open for <company>" and "how many cases does <company> have". Asks Chatwoot
     for that company alone, so it costs one call, not a desk read.
@@ -58,7 +65,7 @@
     account:
       type: string
       required: true
-      description: "The company's domain, exactly as the desk records it: lower case, no www, e.g. acme.com."
+      description: "The company's domain, exactly as the desk records it: lower case, no www, e.g. acme.com. A different domain is a different company, however alike the names: never report a near-named company's cases as this one's, and no rows for this domain is the answer. From a name, run ChatwootFindCompany first."
     status:
       type: string
       default: ""
@@ -76,6 +83,35 @@
            c.openedOn AS openedOn, c.closedOn AS closedOn, c.replyCount AS replies,
            c.sourceUrl AS url
     ORDER BY CASE c.status WHEN 'open' THEN 0 WHEN 'pending' THEN 1 ELSE 2 END, c.openedOn DESC, c.id DESC
+
+# A name becomes candidate domains, never counts. The desk is the only place support keeps the
+# company's name (each contact's own spelling), so the lookup reads it; it returns who the companies
+# are and nothing about their cases, so no single call can report a near-named company's figures.
+- name: ChatwootFindCompany
+  description: >-
+    Find support's companies from a name or a fragment of one: candidate company names and domains
+    ONLY, no case counts. THE first step when a question names a company and its domain is not
+    known, or when a company view returned nothing for it. exactName marks a company named exactly
+    as asked. A candidate whose name differs by a legal suffix, prefix or code is a DIFFERENT
+    company: report it as a near match, never as the one asked about, and never its cases as theirs.
+    Reads every case on the desk (as ChatwootCompanies does); the desk is cached for a minute.
+  outputLabel: FoundCompanyRow
+  params:
+    name:
+      type: string
+      required: true
+      description: "A company's name, a fragment of it, or part of its domain. Matched as a case-insensitive substring of the name the contact gave and of the domain."
+    limit:
+      type: int
+      default: 50
+      description: "Maximum candidates."
+  cypher: |
+    MATCH (d:ChatwootDesk {status:'all'})-[:HAS_CASE]->(c:SupportCase)
+    WITH DISTINCT c.requesterCompany AS company, c.accountKey AS account
+    WHERE toLower(company) CONTAINS toLower($name) OR account CONTAINS toLower($name)
+    RETURN company, account, company = $name AS exactName
+    ORDER BY exactName DESC, company, account
+    LIMIT $limit
 
 # Words in a thread, found by Chatwoot's own search: the threads read are only the ones it found,
 # where reading every case's thread to look was one call per case on the desk. The graph then keeps

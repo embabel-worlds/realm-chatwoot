@@ -51,7 +51,7 @@
     One company's cases, asked of Chatwoot by the company's domain: MATCH (c:SupportCase) WHERE
     c.accountKey = 'acme.com' is answered through this door without it being written, in one call
     for a company with up to 25 cases, instead of reading the whole desk. Exact domain, lower case,
-    no www. Not stored.
+    no www; a different domain is a different company, however alike the names. Not stored.
   properties:
     accountKey:
       identity: true
@@ -101,7 +101,7 @@
     kind: "The desk's own lower-case word for the sort of case (custom attribute kind), e.g. bug, feature-request, question or enhancement; not exhaustive."
     requesterEmail: "The contact's email address."
     requesterName: "The contact's name."
-    requesterCompany: { description: "The company name the contact gave, as they wrote it. Not a key; accountKey is.", metadata: { canonical: name } }
+    requesterCompany: { description: "The company name the contact gave, as they wrote it. Not a key; accountKey is. Compare it exactly: a name differing by a legal suffix, prefix or code is a different company.", metadata: { canonical: name } }
     openedOn: { format: yyyy-MM-dd, description: "The business day the customer raised it (custom attribute opened_on)." }
     updatedOn: { format: yyyy-MM-dd, description: "The business day anything last happened on it (custom attribute updated_on)." }
     closedOn: { format: yyyy-MM-dd, description: "The business day it was resolved (custom attribute closed_on); null while not resolved." }

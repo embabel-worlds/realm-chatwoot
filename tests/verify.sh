@@ -154,6 +154,59 @@ R=$(view ChatwootCasesMentioning "{\"text\": \"$TERM_\", \"limit\": 100000}")
 check "view: ChatwootCasesMentioning cases" "$TEXT_CASES" "$(printf "%s\n" "$R" | py 'import json,sys; print(len({r["caseId"] for r in json.load(sys.stdin)["data"]}))')"
 check "  ...every row's message contains the words" "0" "$(printf "%s\n" "$R" | py "import json,sys; print(sum('$TERM_' not in (r['message'] or '').lower() for r in json.load(sys.stdin)['data']))")"
 
+echo "== Cn: a company is its exact domain, and a name finds candidates, never counts =="
+# The battery's own readers, so this block reads the same whichever helpers the file above defines.
+# A refusal prints REFUSED, which no check expects.
+vans() { printf '%s' "$1" | python3 -c "import json,sys
+d = json.loads(sys.stdin.read(), strict=False)
+if d.get('error') or not isinstance(d.get('data'), list): print('REFUSED: ' + str(d.get('error') or d)[:160]); sys.exit(0)
+$2"; }
+jargs() { python3 -c 'import json,sys; a=sys.argv[1:]; print(json.dumps(dict(zip(a[::2], [int(v) if v.isdigit() else v for v in a[1::2]]))))' "$@"; }
+# Truth: every case on the desk through the plain list, which no view's door uses: each company's
+# name as its contact gave it, its domain, and the business day each case was opened.
+DESKF=$(mktemp)
+API="$API" python3 - "$ACCT" "$DESKF" <<'PY'
+import json, os, sys, urllib.request
+acct, out = sys.argv[1], sys.argv[2]
+cases, page = [], 1
+while True:
+    req = urllib.request.Request(os.environ["API"] + "/conversations?status=all&assignee_type=all&sort_by=created_at_asc&page=%d" % page,
+                                 headers={"api_access_token": os.environ["CHATWOOT_API_TOKEN"]})
+    rows = json.load(urllib.request.urlopen(req))["data"]["payload"]
+    if not rows: break
+    cases += [{"company": ((c.get("meta") or {}).get("sender") or {}).get("additional_attributes", {}).get("company_name"),
+               "account": c["custom_attributes"].get("account_key"), "openedOn": c["custom_attributes"].get("opened_on"),
+               "status": c["status"]} for c in rows]
+    page += 1
+json.dump({"acct": acct, "cases": cases}, open(out, "w"))
+PY
+CN=$(python3 - "$DESKF" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1])); acct = d["acct"]
+pairs = {(c["company"], c["account"]) for c in d["cases"]}
+name = next(c for c, a in sorted(pairs, key=str) if a == acct and c)
+near = name.rsplit(" ", 1)[0] if " " in name else name[: max(3, len(name) - 2)]
+cand = sorted(f"{c}|{a}" for c, a in pairs if (c and near.lower() in c.lower()) or (a and near.lower() in a))
+print(json.dumps({"name": name, "near": near, "cand": ",".join(cand), "exact": sum(c == near for c, a in pairs),
+                  "nearDomain": acct.split(".")[0], "domainCases": sum(c["account"] == acct.split(".")[0] for c in d["cases"])}))
+PY
+)
+ct() { printf '%s' "$CN" | python3 -c 'import json,sys; print(json.load(sys.stdin)[sys.argv[1]])' "$1"; }
+NAME=$(ct name) NEAR=$(ct near)
+echo "  company '$NAME' ($ACCT); near name '$NEAR', named exactly by $(ct exact) companies"
+V=$(view ChatwootFindCompany "$(jargs name "$NEAR" limit 100000)")
+check "view: candidates for a fragment, every company whose name or domain holds it" "$(ct cand | shasum | cut -c1-12)" "$(vans "$V" 'print(",".join(sorted("%s|%s" % (r["company"], r["account"]) for r in d["data"])))' | shasum | cut -c1-12)"
+check "view: candidates named exactly the fragment" "$(ct exact)" "$(vans "$V" 'print(sum(1 for r in d["data"] if r["exactName"]))')"
+check "view: a candidate row carries no count" "account,company,exactName" "$(vans "$V" 'print(",".join(sorted(set().union(*[r.keys() for r in d["data"]]))))')"
+V=$(view ChatwootFindCompany "$(jargs name "$NAME")")
+check "view: the exact name's domain is the one marked exact" "$ACCT" "$(vans "$V" 'print(",".join(r["account"] for r in d["data"] if r["exactName"]))')"
+# A domain that is part of the asked one is a different company: the company view answers for
+# exactly the domain it was given.
+V=$(view ChatwootCasesForCompany "$(jargs account "$(ct nearDomain)")")
+check "view: a near domain's cases are not the company's" "$(ct domainCases)" "$(vans "$V" 'print(len(d["data"]))')"
+
+rm -f "$DESKF"
+
 echo "== the write verbs, against a scratch conversation =="
 # Opt-in, because it writes to the Chatwoot it is pointed at, even though it cleans up after itself.
 if [ "$VERIFY_WRITES" = 1 ]; then
