@@ -15,8 +15,11 @@ const [{ c }] = await q("MATCH (c:ChatwootConversation) WHERE c.id = $id RETURN 
 const cases = await q("MATCH (c:SupportCase) WHERE c.accountKey = $a RETURN c", { a: "acmecorp.com" });
 ```
 
-A company's domain is its `accountKey`; if you only have a name, find it first with
-`MATCH (a:AtRiskAccount) WHERE toLower(a.name) CONTAINS toLower($n) RETURN a.accountKey` or from the CRM/billing customer.
+A company's domain is its `accountKey`, matched exactly. If you only have a name, `view_run`
+`ChatwootFindCompany` with `{ name }`: candidate company names and domains, no counts, `exactName`
+marking the one named exactly as asked. A name that differs by a legal suffix, a prefix or a code is a
+**different company** with a different domain: never report its cases as the asked one's. No company
+named exactly, or no cases for the exact domain, is the answer.
 
 ## 2. Call its methods
 
