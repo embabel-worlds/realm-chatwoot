@@ -1,4 +1,4 @@
-# Six producers, all through Chatwoot's own application API — never its database.
+# Five producers, all through Chatwoot's own application API — never its database.
 #
 # WHICH DOOR ANSWERS WHAT, and what it costs. The desk door reads a whole status (every case on
 # the desk in one page walk); the account door asks Chatwoot for ONE company's cases; the text door
@@ -87,62 +87,6 @@
     status: "CASE r.status WHEN 'snoozed' THEN 'pending' ELSE r.status END"
   # A desk changes by the minute. A minute old is the most a "what is open" answer should be.
   cache: { kind: ttl, seconds: 60, negativeTtlSeconds: 60 }
-
-# THE DESK, READ WHOLE AND SHARED: what the views that answer from every case read. Through the desk
-# door above each question asked for its own status, a different key kept a minute, so concurrent
-# questions each walked the desk side by side, which is the load under which Chatwoot answers 500 and
-# times out. This door reads the same plain list in creation order (an order a new message does not
-# move), sends NO pushdown, and is keyed on Chatwoot's status word, which the views always give as
-# 'all': one key, read once per five minutes and shared by every question in that time, concurrent
-# ones included (the engine runs one fetch per key and the others wait on it). Every filter is
-# applied in the graph. The price is freshness: a case opened, replied to or resolved in the last
-# five minutes may not show yet, and each view that reads it says so. The desk door above is
-# unchanged, for a query that wants the desk as it is this minute.
-- name: chatwootDeskCopy
-  kind: api
-  operation: chatwootConversationsList
-  records: "$.data.payload[*]"
-  keyArg: status
-  batchSafe: false
-  echoKeyAs: deskStatus
-  args:
-    assignee_type: all
-    sort_by: created_at_asc
-  orderedBy: [{ property: createdAt }]
-  # The list's all_count is the total for the status asked, all included (checked word for word
-  # against the filter's; see the desk door), so the pages after the first are fetched together.
-  paging: { style: page, param: page, size: 25, maxPages: 2000, total: data.meta.all_count }
-  pushdown: []
-  project:
-    id: id
-    accountKey: custom_attributes.account_key
-    subject: custom_attributes.subject
-    status: status
-    priority: priority
-    kind: custom_attributes.kind
-    requesterEmail: meta.sender.email
-    requesterName: meta.sender.name
-    requesterCompany: meta.sender.additional_attributes.company_name
-    openedOn: custom_attributes.opened_on
-    updatedOn: custom_attributes.updated_on
-    closedOn: custom_attributes.closed_on
-    replyCount: custom_attributes.reply_count
-    caseRef: custom_attributes.case_id
-    labels: labels
-    tags: labels
-    waitingSince: waiting_since
-    createdAt: created_at
-    lastActivityAt: last_activity_at
-  compute:
-    # The vocabulary's sourceUrl: opens the conversation in Chatwoot. The host is the demo stack's, as
-    # realm-odoo's links are; a desk elsewhere changes it here.
-    sourceUrl: "'http://localhost:3100/app/accounts/1/conversations/' + toString(r.id)"
-    # The vocabulary's three statuses: Chatwoot's `snoozed` is a case waiting on a date, which the
-    # vocabulary folds into pending. The desk door still takes Chatwoot's own words, so
-    # `(:ChatwootDesk {status:'snoozed'})` asks for exactly the snoozed ones.
-    status: "CASE r.status WHEN 'snoozed' THEN 'pending' ELSE r.status END"
-  # Five minutes, and the same key for every view's read: that is the point of this door.
-  cache: { kind: ttl, seconds: 300, negativeTtlSeconds: 300 }
 
 # One company's cases, by the company domain the desk records on each conversation (custom attribute
 # account_key). Chatwoot's filter takes a `values` array but matches only its FIRST element for a
