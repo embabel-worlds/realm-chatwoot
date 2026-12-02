@@ -24,6 +24,7 @@
     first. THE answer for "what support cases are open", "what are customers waiting on" and
     "open high priority cases" (via priority). Reads the whole open desk; for ONE company use
     ChatwootCasesForCompany instead.
+  synonyms: [ticket, conversation]
   outputLabel: OpenCaseRow
   params:
     priority:
@@ -62,12 +63,13 @@
     status, priority, kind, who raised it, the business days and a link. THE answer for "what has <company>
     raised", "what is open for <company>" and "how many cases does <company> have". Asks Chatwoot
     for that company alone, so it costs one call, not a desk read.
+  synonyms: [ticket, conversation, client]
   outputLabel: CompanyCaseRow
   params:
     account:
       type: string
       required: true
-      description: "The company's domain, exactly as the desk records it: lower case, no www, e.g. acme.com. A different domain is a different company, however alike the names: never report a near-named company's cases as this one's, and no rows for this domain is the answer. From a name, run ChatwootFindCompany first."
+      description: "The company's domain, exactly as the desk records it: lower case, no www, e.g. acme.com. A different domain is a different company, however alike the names: never report a near-named company's cases as this one's or add them to its count, and no rows for this domain is the answer. When an exact record exists, answer for it alone. From a name, run ChatwootFindCompany first: its first row is the exact match, flagged exactName."
     status:
       type: string
       default: ""
@@ -89,30 +91,44 @@
 # A name becomes candidate domains, never counts. The desk is the only place support keeps the
 # company's name (each contact's own spelling), so the lookup reads it; it returns who the companies
 # are and nothing about their cases, so no single call can report a near-named company's figures.
+# RANKED BY CLOSENESS, NEVER ALPHABETICALLY: the exact company first, then the names nearest to
+# what was asked. A candidate whose name contains the term differs from it only by what was added
+# around it, so its edit distance IS the difference in length, and that is the order; candidates
+# found by their domain alone come after them. In alphabetical order a fragment search led with
+# whichever near name sorted first, and a caller reading the first row took it for the company.
 - name: ChatwootFindCompany
   description: >-
     Find support's companies from a name or a fragment of one: candidate company names and domains
     ONLY, no case counts. THE first step when a question names a company and its domain is not
-    known, or when a company view returned nothing for it. exactName marks a company named exactly
-    as asked. A candidate whose name differs by a legal suffix, prefix or code is a DIFFERENT
-    company: report it as a near match, never as the one asked about, and never its cases as theirs.
-    Reads every case on the desk (as ChatwootCompanies does); the desk is cached for a minute.
+    known, or when a company view returned nothing for it. The exact match comes FIRST, with
+    exactName true (its name, or its domain, is exactly what was asked); then the closest names,
+    nearest first (fewest characters added to what was asked), never alphabetically. When an exact
+    record exists, answer for it alone: a candidate whose name differs by a legal suffix, prefix or
+    code is a DIFFERENT company, so report it as a near match in a separate sentence, never as the
+    one asked about, and never its cases as theirs or added to theirs. Reads every case on the desk
+    (as ChatwootCompanies does); the desk is cached for a minute.
+  finder: true
+  synonyms: [client, customer]
   outputLabel: FoundCompanyRow
   params:
     name:
       type: string
       required: true
-      description: "A company's name, a fragment of it, or part of its domain. Matched as a case-insensitive substring of the name the contact gave and of the domain."
+      description: "A company's name, a fragment of it, or part of its domain. Matched as a case-insensitive substring of the name the contact gave and of the domain. When a candidate is named exactly this (exactName true, the first row), answer for that company alone."
     limit:
       type: int
       default: 50
-      description: "Maximum candidates."
+      description: "Maximum candidates, nearest first."
   cypher: |
     MATCH (d:ChatwootDesk {status:'all'})-[:HAS_CASE]->(c:SupportCase)
     WITH DISTINCT c.requesterCompany AS company, c.accountKey AS account
     WHERE toLower(company) CONTAINS toLower($name) OR account CONTAINS toLower($name)
-    RETURN company, account, company = $name AS exactName
-    ORDER BY exactName DESC, company, account
+    RETURN company, account, company = $name OR account = $name AS exactName
+    ORDER BY exactName DESC,
+             CASE WHEN toLower(coalesce(company, '')) CONTAINS toLower($name) THEN 0 ELSE 1 END,
+             abs(size(coalesce(company, '')) - size($name)),
+             CASE WHEN toLower(coalesce(company, '')) STARTS WITH toLower($name) THEN 0 ELSE 1 END,
+             company, account
     LIMIT $limit
 
 # Words in a thread, found by Chatwoot's own search: the threads read are only the ones it found,
@@ -124,6 +140,7 @@
     "which customers mentioned <words>", "who has written about <topic>" and "find the case where
     someone said <phrase>". Chatwoot's own search finds the cases, so only their threads are read.
     Customer and agent messages (private notes included); not Chatwoot's activity lines.
+  synonyms: [ticket, conversation]
   outputLabel: CaseMentionRow
   params:
     text:
@@ -152,6 +169,7 @@
     the replies across them. THE answer for "which customers have the most open support cases"
     and "who is struggling". A company absent from this list has nothing open. Reads the whole
     open desk.
+  synonyms: [ticket, conversation, client]
   outputLabel: AccountCaseLoadRow
   params:
     limit:
@@ -172,6 +190,7 @@
     pending (Chatwoot's snoozed included) and resolved; a status with no case is not listed. THE answer
     for "how many support cases are open" and "how many have we resolved". Reads every case on the
     desk.
+  synonyms: [ticket, conversation]
   outputLabel: CaseCountRow
   cypher: |
     MATCH (d:ChatwootDesk {status:'all'})-[:HAS_CASE]->(c:SupportCase)
@@ -191,6 +210,7 @@
     company to the business vocabulary's CustomerAccount, which is how an account-level surface comes
     to know about a company only support has heard of. Reads every case on the desk; a window reads
     only the cases opened in it.
+  synonyms: [ticket, conversation, client]
   outputLabel: SupportedCompanyRow
   params:
     openedFrom:

@@ -270,7 +270,7 @@ pairs = {(c["company"], c["account"]) for c in d["cases"]}
 name = next(c for c, a in sorted(pairs, key=str) if a == acct and c)
 near = name.rsplit(" ", 1)[0] if " " in name else name[: max(3, len(name) - 2)]
 cand = sorted(f"{c}|{a}" for c, a in pairs if (c and near.lower() in c.lower()) or (a and near.lower() in a))
-print(json.dumps({"name": name, "near": near, "cand": ",".join(cand), "exact": sum(c == near for c, a in pairs),
+print(json.dumps({"name": name, "near": near, "cand": ",".join(cand), "exact": sum(c == near or a == near for c, a in pairs),
                   "nearDomain": acct.split(".")[0], "domainCases": sum(c["account"] == acct.split(".")[0] for c in d["cases"])}))
 PY
 )
@@ -283,6 +283,19 @@ check "view: candidates named exactly the fragment" "$(ct exact)" "$(vans "$V" '
 check "view: a candidate row carries no count" "account,company,exactName" "$(vans "$V" 'print(",".join(sorted(set().union(*[r.keys() for r in d["data"]]))))')"
 V=$(view ChatwootFindCompany "$(jargs name "$NAME")")
 check "view: the exact name's domain is the one marked exact" "$ACCT" "$(vans "$V" 'print(",".join(r["account"] for r in d["data"] if r["exactName"]))')"
+check "view: the exact match is the FIRST candidate" "$ACCT:True" "$(vans "$V" 'r=d["data"][0]; print("%s:%s" % (r["account"], r["exactName"]))')"
+# The order is closeness, never the alphabet: exact first, then names containing what was asked,
+# nearest (fewest characters added) first, read off the view's own rows for the near name.
+V=$(view ChatwootFindCompany "$(jargs name "$NEAR" limit 100000)")
+export NEAR
+check "view: candidates for a fragment are ranked exact first, then nearest name" "ranked" "$(vans "$V" '
+import os
+want = os.environ["NEAR"].lower()
+def key(r):
+    n = (r["company"] or "").lower()
+    return (not r["exactName"], want not in n, abs(len(n) - len(want)))
+keys = [key(r) for r in d["data"]]
+print("ranked" if keys == sorted(keys) else "NOT RANKED: " + ", ".join(str(r["company"]) for r in d["data"][:6]))')"
 # A domain that is part of the asked one is a different company: the company view answers for
 # exactly the domain it was given.
 V=$(view ChatwootCasesForCompany "$(jargs account "$(ct nearDomain)")")
