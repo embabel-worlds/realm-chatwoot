@@ -4,10 +4,8 @@
 # prefix because view names resolve globally, and a second helpdesk realm would otherwise
 # silently answer for this one.
 #
-# WHAT EACH VIEW COSTS is part of choosing it. The desk views read the whole desk through
-# HAS_CASE_COPY: one walk of it, 25 cases to a call, kept five minutes and shared by every question
-# in that time, so concurrent questions do not each walk it, and their filters are applied here
-# rather than each sent to Chatwoot as a request of its own; ChatwootCasesForCompany asks Chatwoot for one company; ChatwootCasesMentioning asks
+# WHAT EACH VIEW COSTS is part of choosing it. The desk views read a whole status, 25 cases to a
+# call; ChatwootCasesForCompany asks Chatwoot for one company; ChatwootCasesMentioning asks
 # Chatwoot's own search and reads only the threads it found. A question about one company or about
 # some words is never answered by filtering a desk view.
 #
@@ -24,9 +22,8 @@
   description: >-
     Every open case on the desk, most urgent first. Within a priority the longest thread comes
     first. THE answer for "what support cases are open", "what are customers waiting on" and
-    "open high priority cases" (via priority). Reads the whole desk (shared); for ONE company use
+    "open high priority cases" (via priority). Reads the whole open desk; for ONE company use
     ChatwootCasesForCompany instead.
-    Read from the desk as Chatwoot held it at most five minutes ago (one read shared by every question in that time), so a case opened, answered or resolved in the last five minutes may not show yet.
   synonyms: [ticket, conversation]
   outputLabel: OpenCaseRow
   params:
@@ -39,8 +36,7 @@
       default: 100
       description: "Maximum cases returned."
   cypher: |
-    MATCH (d:ChatwootDesk {status:'all'})-[:HAS_CASE_COPY]->(c:SupportCase)
-    WHERE c.status = 'open'
+    MATCH (d:ChatwootDesk {status:'open'})-[:HAS_CASE]->(c:SupportCase)
     // The optional filter tests a plain VARIABLE, after a WITH, and that is load-bearing. Written
     // against the node (`$priority = '' OR c.priority = $priority`), the engine lifts
     // `c.priority = ''` out of the OR as a predicate on the fetched records, and an empty
@@ -111,7 +107,6 @@
     code is a DIFFERENT company, so report it as a near match in a separate sentence, never as the
     one asked about, and never its cases as theirs or added to theirs. Reads every case on the desk
     (as ChatwootCompanies does); the desk is cached for a minute.
-    Read from the desk as Chatwoot held it at most five minutes ago (one read shared by every question in that time), so a case opened, answered or resolved in the last five minutes may not show yet.
   finder: true
   synonyms: [client, customer]
   outputLabel: FoundCompanyRow
@@ -125,7 +120,7 @@
       default: 50
       description: "Maximum candidates, nearest first."
   cypher: |
-    MATCH (d:ChatwootDesk {status:'all'})-[:HAS_CASE_COPY]->(c:SupportCase)
+    MATCH (d:ChatwootDesk {status:'all'})-[:HAS_CASE]->(c:SupportCase)
     WITH DISTINCT c.requesterCompany AS company, c.accountKey AS account
     WHERE toLower(company) CONTAINS toLower($name) OR account CONTAINS toLower($name)
     RETURN company, account, company = $name OR account = $name AS exactName
@@ -173,8 +168,7 @@
     Open cases counted per company, busiest first. Also how many are urgent or high priority, and
     the replies across them. THE answer for "which customers have the most open support cases"
     and "who is struggling". A company absent from this list has nothing open. Reads the whole
-    desk (shared).
-    Read from the desk as Chatwoot held it at most five minutes ago (one read shared by every question in that time), so a case opened, answered or resolved in the last five minutes may not show yet.
+    open desk.
   synonyms: [ticket, conversation, client]
   outputLabel: AccountCaseLoadRow
   params:
@@ -183,8 +177,7 @@
       default: 50
       description: "Maximum companies returned."
   cypher: |
-    MATCH (d:ChatwootDesk {status:'all'})-[:HAS_CASE_COPY]->(c:SupportCase)
-    WHERE c.status = 'open'
+    MATCH (d:ChatwootDesk {status:'open'})-[:HAS_CASE]->(c:SupportCase)
     RETURN c.accountKey AS account, c.requesterCompany AS company, count(c) AS openCases,
            sum(CASE WHEN c.priority IN ['urgent', 'high'] THEN 1 ELSE 0 END) AS urgentOrHighCases,
            sum(c.replyCount) AS replies
@@ -197,17 +190,17 @@
     pending (Chatwoot's snoozed included) and resolved; a status with no case is not listed. THE answer
     for "how many support cases are open" and "how many have we resolved". Reads every case on the
     desk.
-    Read from the desk as Chatwoot held it at most five minutes ago (one read shared by every question in that time), so a case opened, answered or resolved in the last five minutes may not show yet.
   synonyms: [ticket, conversation]
   outputLabel: CaseCountRow
   cypher: |
-    MATCH (d:ChatwootDesk {status:'all'})-[:HAS_CASE_COPY]->(c:SupportCase)
+    MATCH (d:ChatwootDesk {status:'all'})-[:HAS_CASE]->(c:SupportCase)
     RETURN c.status AS status, count(c) AS cases
     ORDER BY status
 
 # Optionally over a window of the business day a case was opened (openedOn, the desk's own record,
-# not Chatwoot's row date). The window is applied to the shared desk, so every window asked in the
-# same five minutes is answered from one read; an empty bound, spliced as a constant, drops out.
+# not Chatwoot's row date). The bounds are written on the node, so a set bound is the plain
+# predicate the desk door sends to Chatwoot (producers/chatwoot.yml) and an empty one, spliced as a
+# constant, drops out.
 - name: ChatwootCompanies
   description: >-
     Cases per company, busiest first, optionally only those opened in a window of business days,
@@ -215,9 +208,8 @@
     for "which companies does support deal with" and "which company opened the most cases in
     <period>". Name a company by its name, with its domain in parentheses. Reading it also keys each
     company to the business vocabulary's CustomerAccount, which is how an account-level surface comes
-    to know about a company only support has heard of. Reads every case on the desk, window or not
-    (shared).
-    Read from the desk as Chatwoot held it at most five minutes ago (one read shared by every question in that time), so a case opened, answered or resolved in the last five minutes may not show yet.
+    to know about a company only support has heard of. Reads every case on the desk; a window reads
+    only the cases opened in it.
   synonyms: [ticket, conversation, client]
   outputLabel: SupportedCompanyRow
   params:
@@ -230,7 +222,7 @@
       default: ""
       description: "Only cases opened on or before this business day, YYYY-MM-DD, inclusive. Empty = to date."
   cypher: |
-    MATCH (d:ChatwootDesk {status:'all'})-[:HAS_CASE_COPY]->(c:SupportCase)
+    MATCH (d:ChatwootDesk {status:'all'})-[:HAS_CASE]->(c:SupportCase)
     WHERE ($openedFrom = '' OR c.openedOn >= $openedFrom)
       AND ($openedTo = '' OR c.openedOn <= $openedTo)
     RETURN c.accountKey AS account, c.requesterCompany AS company, count(c) AS cases,
