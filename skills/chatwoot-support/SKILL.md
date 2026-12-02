@@ -16,10 +16,11 @@ const cases = await q("MATCH (c:SupportCase) WHERE c.accountKey = $a RETURN c", 
 ```
 
 A company's domain is its `accountKey`, matched exactly. If you only have a name, `view_run`
-`ChatwootFindCompany` with `{ name }`: candidate company names and domains, no counts, `exactName`
-marking the one named exactly as asked. A name that differs by a legal suffix, a prefix or a code is a
-**different company** with a different domain: never report its cases as the asked one's. No company
-named exactly, or no cases for the exact domain, is the answer.
+`ChatwootFindCompany` with `{ name }`: candidate company names and domains, no counts, the exact
+match first, flagged `exactName`, then the nearest names. When an exact record exists, answer for it
+alone. A name that differs by a legal suffix, a prefix or a code is a **different company** with a
+different domain: never report its cases as the asked one's, or add them to its count; mention it in
+a separate sentence. No company named exactly, or no cases for the exact domain, is the answer.
 
 ## 2. Call its methods
 
