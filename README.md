@@ -40,7 +40,8 @@ how the rest of the business finds out what they know.
 - `producers/` — the desk by status, one company's cases by domain, the cases Chatwoot's search
   finds for some text, and a conversation's thread.
 - `views/` — `ChatwootOpenCases` (filterable by priority), `ChatwootFindCompany` (a name or
-  fragment to candidate company names and domains, no counts), `ChatwootCasesForCompany`,
+  fragment to candidate company names and domains, no counts; the exact match first and flagged,
+  then the nearest names), `ChatwootCasesForCompany`,
   `ChatwootCasesMentioning`, `ChatwootOpenCasesByAccount`, `ChatwootCaseCounts`,
   `ChatwootCompanies` (cases per company, optionally over a window of the day each was opened).
   All prefixed: view names resolve globally across realms. A company is its
