@@ -121,6 +121,11 @@
     - { anchorLabel: ChatwootDesk, relationship: HAS_CASE, keyField: status,
         recordKeyField: deskStatus, producer: chatwootConversationsByStatus, maxFanoutTotal: 50000,
         description: "Every case on the desk in this Chatwoot status ('all' for every status), 25 to a page; a bare-day bound on openedOn, updatedOn or closedOn, and a status of open or resolved or a priority on the case, are sent to Chatwoot." }
+    # The whole desk, read through the plain list and kept five minutes (producers/chatwoot.yml,
+    # chatwootDeskCopy): the door the views that answer from every case read, so they share one read.
+    - { anchorLabel: ChatwootDesk, relationship: HAS_CASE_COPY, keyField: status,
+        recordKeyField: deskStatus, producer: chatwootDeskCopy, maxFanoutTotal: 50000,
+        description: "Every case on the desk in this Chatwoot status ('all' for every status), as Chatwoot held it at most five minutes ago: one read shared by every query in that time. Nothing is sent to Chatwoot but the status; every filter is applied here. For the desk as it is this minute, or a filter Chatwoot should apply, use HAS_CASE." }
     # ONE COMPANY, by itself. `materializedKeyField: accountKey` is this realm's statement that every
     # case the account producer returns carries the company in accountKey — Chatwoot filtered on that
     # very attribute — so the engine answers a case pinned on accountKey (`{accountKey: 'acme.com'}`,
