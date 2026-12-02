@@ -24,6 +24,7 @@
     first. THE answer for "what support cases are open", "what are customers waiting on" and
     "open high priority cases" (via priority). Reads the whole open desk; for ONE company use
     ChatwootCasesForCompany instead.
+  synonyms: [ticket, conversation]
   outputLabel: OpenCaseRow
   params:
     priority:
@@ -62,6 +63,7 @@
     status, priority, kind, who raised it, the business days and a link. THE answer for "what has <company>
     raised", "what is open for <company>" and "how many cases does <company> have". Asks Chatwoot
     for that company alone, so it costs one call, not a desk read.
+  synonyms: [ticket, conversation, client]
   outputLabel: CompanyCaseRow
   params:
     account:
@@ -105,6 +107,8 @@
     code is a DIFFERENT company, so report it as a near match in a separate sentence, never as the
     one asked about, and never its cases as theirs or added to theirs. Reads every case on the desk
     (as ChatwootCompanies does); the desk is cached for a minute.
+  finder: true
+  synonyms: [client, customer]
   outputLabel: FoundCompanyRow
   params:
     name:
@@ -136,6 +140,7 @@
     "which customers mentioned <words>", "who has written about <topic>" and "find the case where
     someone said <phrase>". Chatwoot's own search finds the cases, so only their threads are read.
     Customer and agent messages (private notes included); not Chatwoot's activity lines.
+  synonyms: [ticket, conversation]
   outputLabel: CaseMentionRow
   params:
     text:
@@ -164,6 +169,7 @@
     the replies across them. THE answer for "which customers have the most open support cases"
     and "who is struggling". A company absent from this list has nothing open. Reads the whole
     open desk.
+  synonyms: [ticket, conversation, client]
   outputLabel: AccountCaseLoadRow
   params:
     limit:
@@ -184,6 +190,7 @@
     pending (Chatwoot's snoozed included) and resolved; a status with no case is not listed. THE answer
     for "how many support cases are open" and "how many have we resolved". Reads every case on the
     desk.
+  synonyms: [ticket, conversation]
   outputLabel: CaseCountRow
   cypher: |
     MATCH (d:ChatwootDesk {status:'all'})-[:HAS_CASE]->(c:SupportCase)
@@ -203,6 +210,7 @@
     company to the business vocabulary's CustomerAccount, which is how an account-level surface comes
     to know about a company only support has heard of. Reads every case on the desk; a window reads
     only the cases opened in it.
+  synonyms: [ticket, conversation, client]
   outputLabel: SupportedCompanyRow
   params:
     openedFrom:
