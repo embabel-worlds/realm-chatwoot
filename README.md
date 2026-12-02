@@ -44,6 +44,9 @@ how the rest of the business finds out what they know.
   then the nearest names), `ChatwootCasesForCompany`,
   `ChatwootCasesMentioning`, `ChatwootOpenCasesByAccount`, `ChatwootCaseCounts`,
   `ChatwootCompanies` (cases per company, optionally over a window of the day each was opened).
+  The desk views read the desk through `HAS_CASE_COPY`: one walk of the plain list, kept five
+  minutes and shared by every question in that time, their filters applied in the graph; one
+  company (`ChatwootCasesForCompany`) and a text search are still asked of Chatwoot directly.
   All prefixed: view names resolve globally across realms. A company is its
   domain, matched exactly: a near name is a different company with a different domain, and no
   rows for a domain is the answer.

@@ -63,6 +63,12 @@ N=$(kg "MATCH (d:ChatwootDesk {status:'open'})-[:HAS_CASE]->(c:SupportCase) RETU
 check "open cases (status pushed to Chatwoot)" "$OPEN" "$N"
 N=$(kg "MATCH (d:ChatwootDesk {status:'all'})-[:HAS_CASE]->(c:ChatwootConversation) RETURN count(c) AS n" | py 'import json,sys; print(json.load(sys.stdin)["rows"][0]["n"])')
 check "the same cases, asked for as ChatwootConversation" "$ALL" "$N"
+# The shared walk the views read: the plain list, every case once. count(c.id) reads the records
+# rather than taking Chatwoot's total, so the walk itself is what is counted.
+N=$(n "$(kg "MATCH (d:ChatwootDesk {status:'all'})-[:HAS_CASE_COPY]->(c:SupportCase) RETURN count(DISTINCT c.id) AS n")")
+check "every case, through the shared desk the views read" "$ALL" "$N"
+N=$(n "$(kg "MATCH (d:ChatwootDesk {status:'all'})-[:HAS_CASE_COPY]->(c:SupportCase) WHERE c.status = 'open' RETURN count(DISTINCT c.id) AS n")")
+check "open cases, through the shared desk" "$OPEN" "$N"
 
 echo "== L2: the views reconcile =="
 V=$(view ChatwootCaseCounts '{}')
@@ -237,17 +243,12 @@ echo "  window $(wt from)..$(wt to): $(wt n) cases opened"
 V=$(view ChatwootCompanies "$(jargs openedFrom "$(wt from)" openedTo "$(wt to)")")
 check "view: cases per company opened in the window, with the company's name" "$(wt rows | shasum | cut -c1-12)" "$(vans "$V" 'print(",".join(sorted("%s|%s|%d" % (r["account"], r["company"], r["cases"]) for r in d["data"])))' | shasum | cut -c1-12)"
 check "view: cases opened in the window, summed over companies" "$(wt n)" "$(vans "$V" 'print(sum(r["cases"] for r in d["data"]))')"
-# Where the desk door sends a business-day bound to Chatwoot, a window reads the window's pages, not
-# the desk. The bound is a rule in producers/chatwoot.yml; a realm without it reads the desk.
-if grep -q 'property: openedOn, op: GREATER_THAN' "$(dirname "$0")/../producers/chatwoot.yml"; then
-  C=$(printf '%s' "$V" | python3 -c 'import json,sys; print((json.load(sys.stdin).get("metrics") or {}).get("externalCalls", ""))')
-  if [ "$C" -le "$(wt pages)" ] 2>/dev/null; then echo "  ok   ...in $C call(s), at most the window's $(wt pages) page(s)"
-  else echo "  FAIL ...in $C calls, more than the window's $(wt pages) pages: the window was not sent to Chatwoot"; fail=1; fi
-else
-  echo "  note the desk door sends no business-day bound here, so the window reads the desk"
-fi
+# The views read one shared walk of the desk (HAS_CASE_COPY), so a second window asked straight after,
+# and the desk with no window, are answered from that read with no call to Chatwoot.
+V=$(view ChatwootCompanies "$(jargs openedFrom "$(wt to)" openedTo "$(wt to)")")
+check "view: a second window reads the shared desk" "0" "$(printf '%s' "$V" | python3 -c 'import json,sys; print((json.load(sys.stdin).get("metrics") or {}).get("externalCalls", ""))')"
 V=$(view ChatwootCompanies '{}')
-check "view: with no window, every case on the desk" "$ALL" "$(vans "$V" 'print(sum(r["cases"] for r in d["data"]))')"
+check "view: with no window, every case on the desk, from the shared read" "$ALL:0" "$(vans "$V" 'print(sum(r["cases"] for r in d["data"]))'):$(printf '%s' "$V" | python3 -c 'import json,sys; print((json.load(sys.stdin).get("metrics") or {}).get("externalCalls", ""))')"
 rm -f "$DESKF"
 
 echo "== the write verbs, against a scratch conversation =="
