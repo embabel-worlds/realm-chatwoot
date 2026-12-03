@@ -1,9 +1,10 @@
-# Five producers, all through Chatwoot's own application API — never its database.
+# Six producers, all through Chatwoot's own application API — never its database.
 #
 # WHICH DOOR ANSWERS WHAT, and what it costs. The desk door reads a whole status (every case on
 # the desk in one page walk); the account door asks Chatwoot for ONE company's cases; the text door
 # asks Chatwoot which conversations contain some words; the thread door reads one conversation's
-# messages. A question about one company costs that company's cases, not the desk's:
+# messages; the two contact doors turn a company's name, or part of its domain, into the domain the
+# account door takes. A question about one company costs that company's cases, not the desk's:
 #
 #   MATCH (c:SupportCase) WHERE c.accountKey = 'acme.com'          one filter call (the account door)
 #   MATCH (:ChatwootDesk {status:'all'})-[:HAS_CASE]->(c)           every case, 25 to a page
@@ -365,3 +366,63 @@
     fromCustomer: "r.messageType = 0"
     sentOn: "toString(date(datetime({epochSeconds: r.sentAt})))"
   cache: { kind: ttl, seconds: 86400, negativeTtlSeconds: 86400 }
+
+# Contacts by the company they gave, and by email: how a NAME becomes a company's domain without
+# reading the desk. ChatwootFindCompany used to take every case on the desk (69 calls for 1,717
+# cases, 20-60 s cold) to list the companies on it; Chatwoot's contact filter answers the same
+# question for one term in one call per 15 contacts (verified 2026-12-03: 'meridian analytics' finds
+# the five Meridian Analytics companies in one call, case ignored). A contact's company is the
+# `company_name` it gave, and its domain is its email's, which is what the desk keys each of its
+# cases by (`account_key`); both are written by seed/load_book.py.
+#
+# The two searches are two producers because a key goes to ONE clause: Chatwoot's filter has no
+# "either attribute" operator that takes a single value, and a clause per attribute joined by OR
+# would need the key twice.
+- name: chatwootContactsByCompany
+  kind: api
+  operation: chatwootContactsFilter
+  records: "$.payload[*]"
+  keyArg: "payload.0.values"
+  batchSafe: false
+  echoKeyAs: companyTerm
+  args:
+    payload:
+      - attribute_key: company_name
+        filter_operator: contains
+        values: []
+  # Fifteen to a page, fixed, and meta.count is the total.
+  paging: { style: page, param: page, size: 15, maxPages: 200, total: meta.count }
+  # Every record IS the answer to its search; a filter on top of it would split one search's cache.
+  pushdown: []
+  project:
+    id: id
+    name: name
+    email: email
+    company: additional_attributes.company_name
+  compute:
+    accountKey: "CASE WHEN r.email IS NULL THEN null ELSE toLower(split(r.email, '@')[1]) END"
+  # A search that found nobody is as much an answer as one that found somebody.
+  cache: { kind: ttl, seconds: 300, negativeTtlSeconds: 300 }
+
+- name: chatwootContactsByEmail
+  kind: api
+  operation: chatwootContactsFilter
+  records: "$.payload[*]"
+  keyArg: "payload.0.values"
+  batchSafe: false
+  echoKeyAs: emailTerm
+  args:
+    payload:
+      - attribute_key: email
+        filter_operator: contains
+        values: []
+  paging: { style: page, param: page, size: 15, maxPages: 200, total: meta.count }
+  pushdown: []
+  project:
+    id: id
+    name: name
+    email: email
+    company: additional_attributes.company_name
+  compute:
+    accountKey: "CASE WHEN r.email IS NULL THEN null ELSE toLower(split(r.email, '@')[1]) END"
+  cache: { kind: ttl, seconds: 300, negativeTtlSeconds: 300 }

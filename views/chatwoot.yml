@@ -105,8 +105,8 @@
     nearest first (fewest characters added to what was asked), never alphabetically. When an exact
     record exists, answer for it alone: a candidate whose name differs by a legal suffix, prefix or
     code is a DIFFERENT company, so report it as a near match in a separate sentence, never as the
-    one asked about, and never its cases as theirs or added to theirs. Reads every case on the desk
-    (as ChatwootCompanies does); the desk is cached for a minute.
+    one asked about, and never its cases as theirs or added to theirs. Asks Chatwoot's contacts
+    for the name and for the domain, one call each per 15 contacts found; it does not read the desk.
   finder: true
   synonyms: [client, customer]
   outputLabel: FoundCompanyRow
@@ -120,8 +120,15 @@
       default: 50
       description: "Maximum candidates, nearest first."
   cypher: |
-    MATCH (d:ChatwootDesk {status:'all'})-[:HAS_CASE]->(c:SupportCase)
-    WITH DISTINCT c.requesterCompany AS company, c.accountKey AS account
+    // Two searches, because a name may be the company's or part of its domain: the company the
+    // contacts gave, and their email. Each is a superset (the email search also matches the part
+    // before the @), so the WHERE below keeps exactly what the desk-wide read used to keep.
+    OPTIONAL MATCH (:ChatwootCompanySearch {term: $name})-[:FINDS]->(k:ChatwootContact)
+    WITH collect(DISTINCT [k.company, k.accountKey]) AS byCompany
+    OPTIONAL MATCH (:ChatwootEmailSearch {term: toLower($name)})-[:FINDS]->(e:ChatwootContact)
+    WITH byCompany, collect(DISTINCT [e.company, e.accountKey]) AS byEmail
+    UNWIND byCompany + byEmail AS pair
+    WITH DISTINCT pair[0] AS company, pair[1] AS account
     WHERE toLower(company) CONTAINS toLower($name) OR account CONTAINS toLower($name)
     RETURN company, account, company = $name OR account = $name AS exactName
     ORDER BY exactName DESC,
