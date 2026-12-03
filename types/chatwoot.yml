@@ -72,6 +72,56 @@
       identity: true
       description: "The words to look for, as one phrase: matched as a case-insensitive substring of a message, not as separate words."
 
+- name: ChatwootCompanySearch
+  visibility: internal
+  userAnchor: false
+  description: >-
+    A search of the desk's contacts by the company they gave, asked of Chatwoot's contact filter:
+    MATCH (:ChatwootCompanySearch {term: 'Acme'})-[:FINDS]->(k:ChatwootContact). Every contact whose
+    company name CONTAINS the term, case ignored: a superset, so keep k.company = '…' for the one
+    meant. One call per 15 contacts found, where finding a company from its cases read the whole
+    desk. Not stored.
+  properties:
+    term:
+      identity: true
+      description: "The company name, or part of one, as given. Matched as a case-insensitive substring of the company each contact gave."
+
+- name: ChatwootEmailSearch
+  visibility: internal
+  userAnchor: false
+  description: >-
+    A search of the desk's contacts by email address, asked of Chatwoot's contact filter:
+    MATCH (:ChatwootEmailSearch {term: 'acme.com'})-[:FINDS]->(k:ChatwootContact). Every contact
+    whose email CONTAINS the term, case ignored; how a company is found from its domain, or part of
+    it. Not stored.
+  properties:
+    term:
+      identity: true
+      description: "The email address, domain or part of one, as given. Matched as a case-insensitive substring."
+
+- name: ChatwootContact
+  visibility: internal
+  userAnchor: false
+  description: >-
+    One person on the desk: a Chatwoot contact, with the company they gave and the company's domain.
+    Reached by a company or email search; accountKey is the domain every view of one company's cases
+    takes (ChatwootCasesForCompany).
+  properties:
+    id: { type: int, identity: true, description: "Chatwoot's contact number." }
+    name: "The contact's name."
+    email: "The contact's email address."
+    company: { description: "The company name the contact gave, as they wrote it (additional attribute company_name). Not a key; accountKey is. A name differing by a legal suffix, prefix or code is a different company.", metadata: { canonical: name } }
+    accountKey: "The company's domain: the contact's email domain, lower case, which is the account_key the desk records on each of the contact's cases (seed/load_book.py writes both)."
+    companyTerm: "Echo of the company search this contact was found by."
+    emailTerm: "Echo of the email search this contact was found by."
+  virtualJoins:
+    - { anchorLabel: ChatwootCompanySearch, relationship: FINDS, keyField: term, recordKeyField: companyTerm,
+        producer: chatwootContactsByCompany, maxFanoutTotal: 5000,
+        description: "Contacts whose company name contains the term, case ignored. One call per 15 contacts." }
+    - { anchorLabel: ChatwootEmailSearch, relationship: FINDS, keyField: term, recordKeyField: emailTerm,
+        producer: chatwootContactsByEmail, maxFanoutTotal: 5000,
+        description: "Contacts whose email contains the term, case ignored. One call per 15 contacts." }
+
 - name: ChatwootConversation
   visibility: internal
   userAnchor: false

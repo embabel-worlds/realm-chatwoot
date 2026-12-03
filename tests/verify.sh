@@ -284,6 +284,17 @@ check "view: a candidate row carries no count" "account,company,exactName" "$(va
 V=$(view ChatwootFindCompany "$(jargs name "$NAME")")
 check "view: the exact name's domain is the one marked exact" "$ACCT" "$(vans "$V" 'print(",".join(r["account"] for r in d["data"] if r["exactName"]))')"
 check "view: the exact match is the FIRST candidate" "$ACCT:True" "$(vans "$V" 'r=d["data"][0]; print("%s:%s" % (r["account"], r["exactName"]))')"
+# The cost, read FRESH: a name becomes a domain through Chatwoot's contacts, one call per 15 found,
+# never by reading the desk (which was 69 calls for 1,717 cases).
+NAME_CONTACTS=$(curl -s -X POST "$API/contacts/filter?page=1" -H "api_access_token: $CHATWOOT_API_TOKEN" -H 'Content-Type: application/json' \
+  -d "$(python3 -c 'import json,sys; print(json.dumps({"payload": [{"attribute_key": "company_name", "filter_operator": "contains", "values": [sys.argv[1]]}]}))' "$NAME")" \
+  | python3 -c 'import json,sys; print(json.load(sys.stdin)["meta"]["count"])')
+NAME_PAGES=$(( (NAME_CONTACTS + 14) / 15 ))
+set -- $(kg "MATCH (:ChatwootCompanySearch {term: '$NAME'})-[:FINDS {ai: {fresh: true}}]->(k:ChatwootContact) WHERE k.company = '$NAME' RETURN count(DISTINCT k.accountKey) AS n" | cost)
+check "a company's domain from its name, by the contact search" "1" "$1"
+check "  ...without touching the desk door" "0" "$3"
+[ "$2" -ge 1 ] && [ "$2" -le "$NAME_PAGES" ] && echo "  ok   ...in $2 call(s), at most the $NAME_PAGES page(s) of contacts it finds" \
+  || { echo "  FAIL ...in $2 calls, want 1 to $NAME_PAGES"; fail=1; }
 # The order is closeness, never the alphabet: exact first, then names containing what was asked,
 # nearest (fewest characters added) first, read off the view's own rows for the near name.
 V=$(view ChatwootFindCompany "$(jargs name "$NEAR" limit 100000)")

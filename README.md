@@ -34,13 +34,15 @@ how the rest of the business finds out what they know.
   authority lets it act.
 - `types/` — three doors onto a case, `ChatwootDesk` (pinned by status, default `all`),
   `ChatwootCompanyCases` (one company, by domain) and `ChatwootTextSearch` (the cases whose
-  threads contain some words); `ChatwootConversation` (`parents: [SupportCase]`) and
-  `ChatwootMessage` (`parents: [SupportMessage]`).
+  threads contain some words); `ChatwootCompanySearch` and `ChatwootEmailSearch` (the desk's
+  contacts by the company they gave or by email, which is how a name becomes a domain);
+  `ChatwootConversation` (`parents: [SupportCase]`), `ChatwootMessage` (`parents: [SupportMessage]`)
+  and `ChatwootContact`.
 - `producers/` — the desk by status, one company's cases by domain, the cases Chatwoot's search
-  finds for some text, and a conversation's thread.
+  finds for some text, a conversation's thread, and contacts by company name or by email.
 - `views/` — `ChatwootOpenCases` (filterable by priority), `ChatwootFindCompany` (a name or
   fragment to candidate company names and domains, no counts; the exact match first and flagged,
-  then the nearest names), `ChatwootCasesForCompany`,
+  then the nearest names; asks the contacts, never reads the desk), `ChatwootCasesForCompany`,
   `ChatwootCasesMentioning`, `ChatwootOpenCasesByAccount`, `ChatwootCaseCounts`,
   `ChatwootCompanies` (cases per company, optionally over a window of the day each was opened).
   All prefixed: view names resolve globally across realms. A company is its
@@ -67,6 +69,7 @@ of what it costs:
 | everything open, counts by status, busiest companies | `ChatwootDesk` | one per 25 cases in that status (a count alone: one) |
 | cases opened, updated or closed after or before a day — `WHERE c.openedOn > '2026-09-01'` | `ChatwootDesk`, the window sent to Chatwoot | one per 25 cases in the window, a count too |
 | one company's cases — `WHERE c.accountKey = 'acme.com'` | `ChatwootCompanyCases`, taken by the engine itself | one per 25 of that company's cases (a count alone: one) |
+| a company's domain from its name — `ChatwootFindCompany` | `ChatwootCompanySearch`, `ChatwootEmailSearch` | one per 15 contacts found by each (was the whole desk: 69 calls for 1,717 cases) |
 | which cases say some words | `ChatwootTextSearch` | one per 25 cases found, then one thread read per case found |
 | a case's thread | `HAS_MESSAGE` | one per case, cached until something is said in it |
 
@@ -95,7 +98,8 @@ What is NOT pushed, and why:
   Start from `ChatwootTextSearch` (or the `ChatwootCasesMentioning` view) and only the threads
   Chatwoot found are read.
 - **The requester's email or company name**: Chatwoot's conversation filter cannot test the
-  contact. `accountKey` is the company key.
+  contact. `accountKey` is the company key; `ChatwootFindCompany` (or `ChatwootCompanySearch`)
+  turns a name into it through the contacts.
 
 Chatwoot's `/search/messages` is not used for text: it looks back three months only, and with
 full-text search switched on it matches whole words, so it would find fewer cases than contain the
