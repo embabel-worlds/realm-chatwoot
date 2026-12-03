@@ -43,7 +43,7 @@ how the rest of the business finds out what they know.
 - `views/` — `ChatwootOpenCases` (filterable by priority), `ChatwootFindCompany` (a name or
   fragment to candidate company names and domains, no counts; the exact match first and flagged,
   then the nearest names; asks the contacts, never reads the desk), `ChatwootCasesForCompany`,
-  `ChatwootCasesMentioning`, `ChatwootOpenCasesByAccount`, `ChatwootCaseCounts`,
+  `ChatwootCasesMentioning`, `ChatwootOpenCasesByAccount`, `ChatwootCaseCounts`, `ChatwootCaseCountsAtPriority`,
   `ChatwootCompanies` (cases per company, optionally over a window of the day each was opened).
   All prefixed: view names resolve globally across realms. A company is its
   domain, matched exactly: a near name is a different company with a different domain, and no
@@ -66,7 +66,8 @@ of what it costs:
 
 | Question | Door | Calls |
 |---|---|---|
-| everything open, counts by status, busiest companies | `ChatwootDesk` | one per 25 cases in that status (a count alone: one) |
+| counts by status (`ChatwootCaseCounts`; one priority: `ChatwootCaseCountsAtPriority`) | `ChatwootDesk`, one count per Chatwoot status | 4 |
+| everything open, busiest companies | `ChatwootDesk` | one per 25 cases in that status (a count alone: one) |
 | cases opened, updated or closed after or before a day — `WHERE c.openedOn > '2026-09-01'` | `ChatwootDesk`, the window sent to Chatwoot | one per 25 cases in the window, a count too |
 | one company's cases — `WHERE c.accountKey = 'acme.com'` | `ChatwootCompanyCases`, taken by the engine itself | one per 25 of that company's cases (a count alone: one) |
 | a company's domain from its name — `ChatwootFindCompany` | `ChatwootCompanySearch`, `ChatwootEmailSearch` | one per 15 contacts found by each (was the whole desk: 69 calls for 1,717 cases) |
