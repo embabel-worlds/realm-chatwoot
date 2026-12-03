@@ -73,6 +73,11 @@ echo "== L2: the views reconcile =="
 V=$(view ChatwootCaseCounts '{}')
 check "view: open"     "$OPEN"     "$(whole "$V" 'import json,sys; print({r["status"]: r["cases"] for r in d["data"]}.get("open", 0))')"
 check "view: resolved" "$RESOLVED" "$(whole "$V" 'import json,sys; print({r["status"]: r["cases"] for r in d["data"]}.get("resolved", 0))')"
+# The counts are Chatwoot's own: four count calls whatever the size of the desk, and no case read.
+check "view: the counts cost four calls" "4" "$(printf '%s' "$V" | python3 -c 'import json,sys; print((json.load(sys.stdin).get("metrics") or {}).get("externalCalls"))')"
+URGENT_OPEN=$(curl -s -X POST "$API/conversations/filter" -H "api_access_token: $CHATWOOT_API_TOKEN" -H 'Content-Type: application/json' -d '{"payload":[{"attribute_key":"status","filter_operator":"equal_to","values":["open"],"query_operator":"AND"},{"attribute_key":"priority","filter_operator":"equal_to","values":["urgent"]}]}' | py 'import json,sys; print(json.load(sys.stdin)["meta"]["all_count"])')
+V=$(view ChatwootCaseCountsAtPriority '{"priority": "urgent"}')
+check "view: open and urgent" "$URGENT_OPEN" "$(whole "$V" 'import json,sys; print({r["status"]: r["cases"] for r in d["data"]}.get("open", 0))')"
 V=$(view ChatwootOpenCases '{"limit": 100000}')
 check "view: open case rows" "$OPEN" "$(rows "$V")"
 check "view: open high-or-urgent" "$HIGH" "$(whole "$V" 'import json,sys; print(sum(r["priority"] in ("urgent","high") for r in d["data"]))')"
