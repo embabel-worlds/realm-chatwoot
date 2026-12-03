@@ -238,6 +238,26 @@ while True:
 print(n)")
 check "open high-priority cases, both sent to Chatwoot" "$OPEN_HIGH" "$1"
 check "  ...counted in one call" "1" "$3"
+# A count BY priority: every priority Chatwoot holds is one of four, or none (`valueDomain`), so it is one
+# count per priority and one for the desk, the cases with none being what the four leave. Each group must
+# equal Chatwoot's own count for that priority, the none group included.
+GROUPED=$(kg "MATCH $DESK RETURN c.priority AS priority, count(c) AS n")
+WANT=$(py "
+import json, urllib.request
+def count(payload):
+    req = urllib.request.Request('$API/conversations/filter', data=json.dumps({'payload': payload}).encode(), method='POST',
+                                 headers={'api_access_token': '$CHATWOOT_API_TOKEN', 'Content-Type': 'application/json'})
+    return json.load(urllib.request.urlopen(req))['meta']['all_count']
+req = urllib.request.Request('$API/conversations?status=all&assignee_type=all', headers={'api_access_token': '$CHATWOOT_API_TOKEN'})
+total = json.load(urllib.request.urlopen(req))['data']['meta']['all_count']
+got = {p: count([{'attribute_key': 'priority', 'filter_operator': 'equal_to', 'values': [p]}]) for p in ('urgent', 'high', 'medium', 'low')}
+got['none'] = total - sum(got.values())
+print(json.dumps({k: v for k, v in sorted(got.items()) if v}))")
+check "cases by priority, one count each" "$WANT" "$(printf '%s' "$GROUPED" | py 'import json,sys
+r = json.loads(sys.stdin.read(), strict=False)
+print(json.dumps({(x["priority"] or "none"): x["n"] for x in sorted(r.get("rows") or [], key=lambda x: x["priority"] or "none")}))')"
+check "  ...in five calls" "5" "$(printf '%s' "$GROUPED" | py 'import json,sys; print(json.loads(sys.stdin.read(), strict=False).get("apiCalls"))')"
+
 # A window and a status together: the window is sent, the status applied to what comes back.
 set -- $(kg "MATCH $DESK WHERE c.closedOn > '$CDAY' AND c.status = 'resolved' RETURN count(c) AS n" | cost)
 check "resolved cases closed after $CDAY" "$RESOLVED_CLOSED_AFTER" "$1"
