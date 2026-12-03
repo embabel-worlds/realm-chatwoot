@@ -48,6 +48,10 @@
   keyArg: "payload.0.values"
   # One status per call: a page walk belongs to one status, and 'all' is a status of its own.
   batchSafe: false
+  # Every status the graph holds for a case, each sent to Chatwoot exactly by a rule below: what lets a count
+  # by status be one count per status, and a question about one status ask only that one.
+  domains:
+    status: [open, pending, resolved]
   echoKeyAs: deskStatus
   args:
     payload:
@@ -88,6 +92,18 @@
         attribute_key: status
         filter_operator: equal_to
         values: ["{value}"]
+        custom_attribute_type: null
+      linkPrevious: { query_operator: AND }
+    # The graph's `pending` is Chatwoot's pending AND snoozed (see `status` under compute), so it is sent as
+    # both: Chatwoot's equal_to takes a list and answers either, which is exactly the graph's pending.
+    - property: status
+      op: EQUALS
+      valuePattern: "^(pending)$"
+      argPath: payload.-
+      clause:
+        attribute_key: status
+        filter_operator: equal_to
+        values: ["pending", "snoozed"]
         custom_attribute_type: null
       linkPrevious: { query_operator: AND }
     - property: priority
