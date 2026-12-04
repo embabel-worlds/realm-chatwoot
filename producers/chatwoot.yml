@@ -93,6 +93,9 @@
     - property: priority
       op: EQUALS
       valuePattern: "^(urgent|high|medium|low)$"
+      # Every priority Chatwoot holds is one of these four, or none: `valueDomain` says so, which lets a
+      # count by priority be asked as one count per priority and one for the whole desk.
+      valueDomain: true
       argPath: payload.-
       clause:
         attribute_key: priority
@@ -230,6 +233,9 @@
     - property: priority
       op: EQUALS
       valuePattern: "^(urgent|high|medium|low)$"
+      # Every priority Chatwoot holds is one of these four, or none: `valueDomain` says so, which lets a
+      # count by priority be asked as one count per priority and one for the whole desk.
+      valueDomain: true
       argPath: payload.-
       clause:
         attribute_key: priority
