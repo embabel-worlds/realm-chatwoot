@@ -193,39 +193,24 @@
 
 - name: ChatwootCaseCounts
   description: >-
-    How many cases the desk holds in each status. One row per status that has a case: open,
-    pending (Chatwoot's snoozed included) and resolved; a status with no case is not listed. THE
-    answer for "how many support cases are open" and "how many have we resolved"; for one priority
-    use ChatwootCaseCountsAtPriority. Asks Chatwoot for each status's count (four calls, whatever
-    the size of the desk); it reads no case.
+    How many cases the desk holds in each status: open, pending (Chatwoot's snoozed included) and
+    resolved; a status with no case is not listed. THE answer for "how many support cases are open"
+    and "how many have we resolved"; for one priority use ChatwootCaseCountsAtPriority. Chatwoot
+    counts each status itself and no case is read; filtered to one status (`where`), it asks for
+    that status's count alone.
   synonyms: [ticket, conversation]
   outputLabel: CaseCountRow
-  # One count per Chatwoot status word: the desk door is keyed by Chatwoot's own status, and its
-  # filter answers meta.all_count, so each is one call. Pending is Chatwoot's pending plus snoozed,
-  # as the vocabulary's pending is.
   cypher: |
-    OPTIONAL MATCH (:ChatwootDesk {status:'open'})-[:HAS_CASE]->(o:SupportCase)
-    WITH count(o) AS open
-    OPTIONAL MATCH (:ChatwootDesk {status:'pending'})-[:HAS_CASE]->(p:SupportCase)
-    WITH open, count(p) AS pending
-    OPTIONAL MATCH (:ChatwootDesk {status:'snoozed'})-[:HAS_CASE]->(z:SupportCase)
-    WITH open, pending, count(z) AS snoozed
-    OPTIONAL MATCH (:ChatwootDesk {status:'resolved'})-[:HAS_CASE]->(r:SupportCase)
-    WITH open, pending + snoozed AS pending, count(r) AS resolved
-    UNWIND [['open', open], ['pending', pending], ['resolved', resolved]] AS pair
-    WITH pair[0] AS status, pair[1] AS cases
-    WHERE cases > 0
-    RETURN status, cases
+    MATCH (:ChatwootDesk {status:'all'})-[:HAS_CASE]->(c:SupportCase)
+    RETURN c.status AS status, count(c) AS cases
     ORDER BY status
 
-# The same counts for one priority. A separate view because the count is asked of Chatwoot only when
-# every filter on the counted cases goes to Chatwoot: an optional `($priority = '' OR c.priority = …)`
-# still reads the priority when it is empty, and the count would then read every case.
 - name: ChatwootCaseCountsAtPriority
   description: >-
     How many cases of one priority the desk holds in each status: open, pending (snoozed included)
     and resolved. THE answer for "how many urgent cases are open" and "how many high-priority cases
-    are pending". Four count calls to Chatwoot whatever the size of the desk; it reads no case.
+    are pending". Chatwoot counts each status at that priority itself and no case is read; filtered
+    to one status (`where`), it asks for that one count.
   synonyms: [ticket, conversation]
   outputLabel: CaseCountRow
   params:
@@ -234,24 +219,11 @@
       required: true
       description: "The priority, exactly: urgent, high, medium or low."
   cypher: |
-    OPTIONAL MATCH (:ChatwootDesk {status:'open'})-[:HAS_CASE]->(o:SupportCase) WHERE o.priority = $priority
-    WITH count(o) AS open
-    OPTIONAL MATCH (:ChatwootDesk {status:'pending'})-[:HAS_CASE]->(p:SupportCase) WHERE p.priority = $priority
-    WITH open, count(p) AS pending
-    OPTIONAL MATCH (:ChatwootDesk {status:'snoozed'})-[:HAS_CASE]->(z:SupportCase) WHERE z.priority = $priority
-    WITH open, pending, count(z) AS snoozed
-    OPTIONAL MATCH (:ChatwootDesk {status:'resolved'})-[:HAS_CASE]->(r:SupportCase) WHERE r.priority = $priority
-    WITH open, pending + snoozed AS pending, count(r) AS resolved
-    UNWIND [['open', open], ['pending', pending], ['resolved', resolved]] AS pair
-    WITH pair[0] AS status, pair[1] AS cases
-    WHERE cases > 0
-    RETURN status, cases
+    MATCH (:ChatwootDesk {status:'all'})-[:HAS_CASE]->(c:SupportCase)
+    WHERE c.priority = $priority
+    RETURN c.status AS status, count(c) AS cases
     ORDER BY status
 
-# Optionally over a window of the business day a case was opened (openedOn, the desk's own record,
-# not Chatwoot's row date). The bounds are written on the node, so a set bound is the plain
-# predicate the desk door sends to Chatwoot (producers/chatwoot.yml) and an empty one, spliced as a
-# constant, drops out.
 - name: ChatwootCompanies
   description: >-
     Cases per company, busiest first, optionally only those opened in a window of business days,
