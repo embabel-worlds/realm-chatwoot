@@ -145,6 +145,17 @@ V=$(view ChatwootCasesForCompany "{\"account\": \"$ACCT\"}")
 check "view: ChatwootCasesForCompany rows" "$ACCT_ALL" "$(rows "$V")"
 V=$(view ChatwootCasesForCompany "{\"account\": \"$ACCT\", \"status\": \"open\"}")
 check "view: ChatwootCasesForCompany open rows" "$ACCT_OPEN" "$(rows "$V")"
+# The same company from its NAME, in one view: the name its contacts give, exactly, resolves to this
+# domain alone (ChatwootFindCompany says so), and the view's cases are Chatwoot's for that domain.
+NAME=$(view ChatwootCasesForCompany "{\"account\": \"$ACCT\"}" | python3 -c "import json,sys; d=json.load(sys.stdin); print(next((r['company'] for r in d.get('data') or [] if r.get('company')), ''))")
+EXACT=$(view ChatwootFindCompany "{\"name\": \"$NAME\", \"limit\": 50}" | python3 -c "import json,sys; d=json.load(sys.stdin); print(','.join(sorted({r['account'] for r in d.get('data') or [] if r.get('exactName') and r.get('company') == sys.argv[1]})))" "$NAME")
+check "the name '$NAME' is this domain's alone" "$ACCT" "$EXACT"
+V=$(view ChatwootCompanyCases "{\"company\": \"$NAME\"}")
+check "view: ChatwootCompanyCases rows, from the name" "$ACCT_ALL" "$(rows "$V")"
+V=$(view ChatwootCompanyCases "{\"company\": \"$NAME\", \"status\": \"open\"}")
+check "view: ChatwootCompanyCases open rows, from the name" "$ACCT_OPEN" "$(rows "$V")"
+V=$(view ChatwootCompanyCases "{\"company\": \"$(printf '%s' "$NAME" | tr '[:upper:]' '[:lower:]')x\"}")
+check "view: ChatwootCompanyCases, a name that is not the company's, finds nothing" "0" "$(rows "$V")"
 
 echo "== L4: a thread is read whole =="
 # Chatwoot answers a bare messages call with the latest 20 only; the realm asks for the range.
