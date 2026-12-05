@@ -88,6 +88,45 @@
            c.sourceUrl AS url
     ORDER BY CASE c.status WHEN 'open' THEN 0 WHEN 'pending' THEN 1 ELSE 2 END, c.openedOn DESC, c.id DESC
 
+- name: ChatwootCompanyCases
+  description: >-
+    One company's support cases from its NAME, in one step: the contacts whose company is exactly
+    that name give its domain, and that domain's cases come back. Open first and newest first, with
+    subject, status, priority, kind, who raised it, the business days, a link, and the account each
+    case is under. THE answer for "what cases does <company> have", "what is open for <company>" and
+    "how many tickets has <company> raised" when the question gives the company's name. Exact names
+    only: a fragment, or a name that differs by a legal suffix, finds nothing here; use
+    ChatwootFindCompany for that, then ChatwootCasesForCompany with the domain it returns. A name two
+    domains share brings both domains' cases, each row naming its account.
+  synonyms: [ticket, conversation, client, customer]
+  outputLabel: CompanyCaseRow
+  params:
+    company:
+      type: string
+      required: true
+      description: "The company's name exactly as its contacts give it, capitals and all, e.g. 'Umber Dynamics'. Not a fragment: for a partial name use ChatwootFindCompany."
+    status:
+      type: string
+      default: ""
+      description: "Only this status, exactly: open, pending (Chatwoot's snoozed included) or resolved. Empty = every status."
+  cypher: |
+    // The contacts' company search finds the name (Chatwoot matches without case and by substring,
+    // so the equality below keeps exactly the name asked); its domains pin the company door, which
+    // asks Chatwoot for that company's cases alone.
+    MATCH (:ChatwootCompanySearch {term: $company})-[:FINDS]->(k:ChatwootContact)
+    WHERE k.company = $company
+    WITH DISTINCT k.accountKey AS account
+    MATCH (:ChatwootCompanyCases {accountKey: account})-[:HAS_CASE]->(c:SupportCase)
+    WHERE c.accountKey = account
+    WITH c, c.status AS caseStatus
+    WHERE ($status = '' OR caseStatus = $status)
+    RETURN c.id AS caseId, c.accountKey AS account, c.requesterCompany AS company,
+           c.status AS status, c.subject AS subject, c.priority AS priority, c.kind AS kind,
+           c.requesterName AS requester, c.requesterEmail AS requesterEmail,
+           c.openedOn AS openedOn, c.closedOn AS closedOn, c.replyCount AS replies,
+           c.sourceUrl AS url
+    ORDER BY CASE c.status WHEN 'open' THEN 0 WHEN 'pending' THEN 1 ELSE 2 END, c.openedOn DESC, c.id DESC
+
 # A name becomes candidate domains, never counts. The desk is the only place support keeps the
 # company's name (each contact's own spelling), so the lookup reads it; it returns who the companies
 # are and nothing about their cases, so no single call can report a near-named company's figures.
