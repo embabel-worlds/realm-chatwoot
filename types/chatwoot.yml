@@ -104,8 +104,8 @@
   userAnchor: false
   description: >-
     One person on the desk: a Chatwoot contact, with the company they gave and the company's domain.
-    Reached by a company or email search; accountKey is the domain every view of one company's cases
-    takes (ChatwootCasesForCompany).
+    Reached by a company or email search; accountKey is the domain the desk records on each case. No
+    contact of exactly that company means support has nothing on it, and that is the answer.
   properties:
     id: { type: int, identity: true, description: "Chatwoot's contact number." }
     name: "The contact's name."

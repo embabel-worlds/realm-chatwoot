@@ -154,8 +154,9 @@ V=$(view ChatwootCompanyCases "{\"company\": \"$NAME\"}")
 check "view: ChatwootCompanyCases rows, from the name" "$ACCT_ALL" "$(rows "$V")"
 V=$(view ChatwootCompanyCases "{\"company\": \"$NAME\", \"status\": \"open\"}")
 check "view: ChatwootCompanyCases open rows, from the name" "$ACCT_OPEN" "$(rows "$V")"
-V=$(view ChatwootCompanyCases "{\"company\": \"$(printf '%s' "$NAME" | tr '[:upper:]' '[:lower:]')x\"}")
-check "view: ChatwootCompanyCases, a name that is not the company's, finds nothing" "0" "$(rows "$V")"
+LIKE="$NAME Zzyzx"
+V=$(view ChatwootCompanyCases "{\"company\": \"$LIKE\"}")
+check "view: ChatwootCompanyCases, a name nobody has: one row, 0 cases, and it says so" "1 0 None True" "$(whole "$V" 'import json,sys; r=d["data"][0]; print(len(d["data"]), r["cases"], r["company"], "NO COMPANY NAMED" in r["note"])')"
 
 echo "== L4: a thread is read whole =="
 # Chatwoot answers a bare messages call with the latest 20 only; the realm asks for the range.
@@ -288,7 +289,7 @@ check "  ...in five calls" "5" "$(printf '%s' "$GROUPED" | py 'import json,sys; 
 set -- $(kg "MATCH $DESK WHERE c.closedOn > '$CDAY' AND c.status = 'resolved' RETURN count(c) AS n" | cost)
 check "resolved cases closed after $CDAY" "$RESOLVED_CLOSED_AFTER" "$1"
 
-echo "== Cn: a company is its exact domain, and a name finds candidates, never counts =="
+echo "== Cn: a company is its exact domain, and a name is one company's =="
 # The battery's own readers, so this block reads the same whichever helpers the file above defines.
 # A refusal prints REFUSED, which no check expects.
 vans() { printf '%s' "$1" | python3 -c "import json,sys
@@ -328,10 +329,11 @@ PY
 ct() { printf '%s' "$CN" | python3 -c 'import json,sys; print(json.load(sys.stdin)[sys.argv[1]])' "$1"; }
 NAME=$(ct name) NEAR=$(ct near)
 echo "  company '$NAME' ($ACCT); near name '$NEAR', named exactly by $(ct exact) companies"
-V=$(view ChatwootFindCompany "$(jargs name "$NEAR" limit 100000)")
-check "view: candidates for a fragment, every company whose name or domain holds it" "$(ct cand | shasum | cut -c1-12)" "$(vans "$V" 'print(",".join(sorted("%s|%s" % (r["company"], r["account"]) for r in d["data"])))' | shasum | cut -c1-12)"
-check "view: candidates named exactly the fragment" "$(ct exact)" "$(vans "$V" 'print(sum(1 for r in d["data"] if r["exactName"]))')"
-check "view: a candidate row carries no count" "account,company,exactName" "$(vans "$V" 'print(",".join(sorted(set().union(*[r.keys() for r in d["data"]]))))')"
+# What a name that is only LIKE a company's is told, and every other rule of the name lookups, is
+# tests/accuracy.py, which asks with names found on the desk; here, the one company and the cost.
+V=$(view ChatwootFindCompany "$(jargs name "$NEAR")")
+check "view: companies named exactly the fragment" "$(ct exact)" "$(vans "$V" 'print(sum(1 for r in d["data"] if r["exactName"]))')"
+check "view: a row of the finder carries no count" "account,askedFor,company,exactName,note,similarCompany" "$(vans "$V" 'print(",".join(sorted(set().union(*[r.keys() for r in d["data"]]))))')"
 V=$(view ChatwootFindCompany "$(jargs name "$NAME")")
 check "view: the exact name's domain is the one marked exact" "$ACCT" "$(vans "$V" 'print(",".join(r["account"] for r in d["data"] if r["exactName"]))')"
 check "view: the exact match is the FIRST candidate" "$ACCT:True" "$(vans "$V" 'r=d["data"][0]; print("%s:%s" % (r["account"], r["exactName"]))')"
@@ -346,22 +348,10 @@ check "a company's domain from its name, by the contact search" "1" "$1"
 check "  ...without touching the desk door" "0" "$3"
 [ "$2" -ge 1 ] && [ "$2" -le "$NAME_PAGES" ] && echo "  ok   ...in $2 call(s), at most the $NAME_PAGES page(s) of contacts it finds" \
   || { echo "  FAIL ...in $2 calls, want 1 to $NAME_PAGES"; fail=1; }
-# The order is closeness, never the alphabet: exact first, then names containing what was asked,
-# nearest (fewest characters added) first, read off the view's own rows for the near name.
-V=$(view ChatwootFindCompany "$(jargs name "$NEAR" limit 100000)")
-export NEAR
-check "view: candidates for a fragment are ranked exact first, then nearest name" "ranked" "$(vans "$V" '
-import os
-want = os.environ["NEAR"].lower()
-def key(r):
-    n = (r["company"] or "").lower()
-    return (not r["exactName"], want not in n, abs(len(n) - len(want)))
-keys = [key(r) for r in d["data"]]
-print("ranked" if keys == sorted(keys) else "NOT RANKED: " + ", ".join(str(r["company"]) for r in d["data"][:6]))')"
 # A domain that is part of the asked one is a different company: the company view answers for
 # exactly the domain it was given.
 V=$(view ChatwootCasesForCompany "$(jargs account "$(ct nearDomain)")")
-check "view: a near domain's cases are not the company's" "$(ct domainCases)" "$(vans "$V" 'print(len(d["data"]))')"
+check "view: a near domain's cases are not the company's" "$(ct domainCases)" "$(vans "$V" 'print(d["data"][0]["cases"])')"
 
 echo "== Cw: cases per company over a window of the business day they were opened =="
 # The window is the calendar month with the most cases opened, by the business day (opened_on).

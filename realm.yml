@@ -1,11 +1,11 @@
 name: chatwoot
 description: >-
   Chatwoot, the open source customer support inbox, through its OWN application API — never
-  the database; a company is its exact domain, and a near name is a different company. A conversation is a SupportCase and a message a SupportMessage of the
+  the database; a company is asked for by its whole name, and a similar name is a different company. A conversation is a SupportCase and a message a SupportMessage of the
   business vocabulary (realm-business-vocabulary, installed first), so a question asked about
   support cases is answered here without naming Chatwoot. Every type is virtual: nothing is
   mirrored, and a change made in Chatwoot's own UI is what the next query sees.
-version: 0.2.12
+version: 0.3.0
 # The business vocabulary declares the parent types every type here fills and the CustomerAccount
 # spine; without it the types cannot load and the install is refused. Declared, so installing this
 # realm brings the vocabulary in.
