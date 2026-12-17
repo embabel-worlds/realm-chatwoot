@@ -5,147 +5,184 @@
 # silently answer for this one.
 #
 # WHAT EACH VIEW COSTS is part of choosing it. The desk views read a whole status, 25 cases to a
-# call; ChatwootCasesForCompany asks Chatwoot for one company; ChatwootCasesMentioning asks
-# Chatwoot's own search and reads only the threads it found. A question about one company or about
-# some words is never answered by filtering a desk view.
+# call; ChatwootCompanyCases and ChatwootCasesForCompany ask Chatwoot for one company;
+# ChatwootCasesMentioning asks Chatwoot's own search and reads only the threads it found. A question
+# about one company or about some words is never answered by filtering a desk view.
 #
-# Every row carries `caseId`, Chatwoot's own conversation number, and `url`, which opens it in
-# Chatwoot. Parameters match EXACTLY unless their description says otherwise.
+# Every case row carries `caseId`, Chatwoot's own conversation number, and `url`, which opens it in
+# Chatwoot.
 #
-# A COMPANY IS ITS DOMAIN. Every view that counts or lists a company's cases takes the domain,
-# exactly. A company whose name differs by a legal suffix ('Ltd', 'Inc'), a prefix or a code is a
-# different company with a different domain, and its cases reported as the asked one's are a wrong
-# answer that reads as a right one. A name, or part of one, goes to ChatwootFindCompany, which
-# returns candidate names and domains and no counts; the caller then asks by one exact domain.
+# EVERY FILTER IS IN THE CYPHER, on a declared property, and goes to Chatwoot by a rule in
+# producers/chatwoot.yml. A view that lists up to $limit rows carries the total in a column, because a
+# list cut at its limit looks exactly like a whole one. A parameter with a fixed set of values declares
+# `choices`, because a word Chatwoot does not know used to match nothing and read as "none".
+#
+# A NAME IS ONE COMPANY'S, WORD FOR WORD. 'Acme AB' is not 'Acme', whichever of them exists. What a
+# caller did wrong most often was to ask for a company support has never heard of, be handed a similarly
+# named one beside `exactName: false` and its domain, and report that company's cases. So:
+#   - a name is compared by its letters and digits alone, case ignored (`key` below): 'acme-foods' is
+#     'Acme Foods', because capitals, spaces and punctuation are typing; any other word is another name;
+#   - a name nobody has gets a ROW saying so and what the answer is. No rows is ambiguous, and the host
+#     marks it FETCHED_NOT_MATCHED when the search read near names on the way;
+#   - that row says how to look for similar names and not whether there are any: offered one, a caller
+#     answered for it;
+#   - a similar name is returned only when asked for, in a column of its own (similarCompany), and never
+#     with its domain, which is the key to its cases;
+#   - every row of one company's cases says what was asked for and whose cases these are.
+#
+# `key` is written out wherever it is used, since Cypher has no way to name an expression:
+#   reduce(s = '', ch IN split(toLower(X), '') | CASE WHEN ch =~ '[\\p{L}\\p{N}]' THEN s + ch ELSE s END)
+# The same with '%' after each letter is the term Chatwoot is searched with. Its contact filter is an
+# ILIKE that leaves % a wildcard (counted on a running desk: 'acme%foods' finds 'Acme Foods'), so the
+# search reads every name with those letters in that order: a superset, usually one page, from which the
+# WHERE keeps the one meant.
 
 - name: ChatwootOpenCases
   description: >-
-    Every open case on the desk, most urgent first. Within a priority the longest thread comes
-    first. THE answer for "what support cases are open", "what are customers waiting on" and
-    "open high priority cases" (via priority). Reads the whole open desk; for ONE company use
-    ChatwootCasesForCompany instead.
+    Open cases on the desk, most urgent first, up to `limit` of them. Within a priority the longest
+    thread comes first. Answers "what support cases are open", "what are customers waiting on"
+    and "open high priority cases" (via priority). openCasesInAll on every row is how many there are
+    altogether: when it is more than the rows returned, the list is cut, so quote it for "how many".
+    Pending and resolved cases are not here. For ONE company use ChatwootCompanyCases instead.
   synonyms: [ticket, conversation]
   outputLabel: OpenCaseRow
   params:
     priority:
       type: string
       default: ""
-      description: "Only this priority, exactly: urgent, high, medium or low. Empty = every priority."
+      choices: ["", urgent, high, medium, low]
+      description: "Only this priority: urgent, high, medium or low (sent to Chatwoot). Empty = every open case, those with no priority set included."
     limit:
       type: int
       default: 100
-      description: "Maximum cases returned."
+      description: "Maximum cases returned; openCasesInAll counts them all."
   cypher: |
-    MATCH (d:ChatwootDesk {status:'open'})-[:HAS_CASE]->(c:SupportCase)
-    // The optional filter tests a plain VARIABLE, after a WITH, and that is load-bearing. Written
-    // against the node (`$priority = '' OR c.priority = $priority`), the engine lifts
-    // `c.priority = ''` out of the OR as a predicate on the fetched records, and an empty
-    // parameter then filters out every row: a view that returns nothing, with no warning.
-    WITH c, c.priority AS casePriority
-    WHERE ($priority = '' OR casePriority = $priority)
+    MATCH (:ChatwootDesk {status:'open'})-[:HAS_CASE]->(c:SupportCase)
+    WHERE ($priority = '' OR c.priority = $priority)
+    // The case number breaks the last tie, so the first $limit cases are the same whatever order the
+    // desk door read them in (it reads in last activity, which moves).
+    WITH c
+    ORDER BY CASE c.priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2
+                             WHEN 'low' THEN 3 ELSE 4 END, c.replyCount DESC, c.id
+    WITH collect(c) AS cases
+    UNWIND cases[0..$limit] AS c
     RETURN c.id AS caseId, c.accountKey AS account, c.requesterCompany AS company,
            c.subject AS subject, c.priority AS priority, c.kind AS kind,
            c.requesterName AS requester, c.openedOn AS openedOn, c.replyCount AS replies,
-           c.sourceUrl AS url
-    // The case number breaks the last tie, so the first $limit cases are the same whatever order the
-    // desk door read them in (it reads in last activity, which moves).
-    ORDER BY CASE c.priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2
-                             WHEN 'low' THEN 3 ELSE 4 END, c.replyCount DESC, caseId
-    LIMIT $limit
-
-# One company, asked of Chatwoot for that company alone: one filter call for up to 25 cases, where
-# the desk views read every case to find the same rows. This replaced an `account` parameter on
-# ChatwootOpenCases, which answered the same question by reading the whole open desk and filtering.
-- name: ChatwootCasesForCompany
-  description: >-
-    One company's support cases, found by its exact domain (ChatwootFindCompany turns a name into
-    one). Open first and newest first, with subject,
-    status, priority, kind, who raised it, the business days and a link. THE answer for "what has <company>
-    raised", "what is open for <company>" and "how many cases does <company> have". Asks Chatwoot
-    for that company alone, so it costs one call, not a desk read.
-  synonyms: [ticket, conversation, client]
-  outputLabel: CompanyCaseRow
-  params:
-    account:
-      type: string
-      required: true
-      description: "The company's domain, exactly as the desk records it: lower case, no www, e.g. acme.com. A different domain is a different company, however alike the names: never report a near-named company's cases as this one's or add them to its count, and no rows for this domain is the answer. When an exact record exists, answer for it alone. From a name, run ChatwootFindCompany first: its first row is the exact match, flagged exactName."
-    status:
-      type: string
-      default: ""
-      description: "Only this status, exactly: open, pending (Chatwoot's snoozed included) or resolved. Empty = every status."
-  cypher: |
-    MATCH (:ChatwootCompanyCases {accountKey: $account})-[:HAS_CASE]->(c:SupportCase)
-    // The door's pin is the company; the graph's own equality below keeps exactly that company,
-    // because Chatwoot compares the attribute without case and can only return more.
-    WHERE c.accountKey = $account
-    WITH c, c.status AS caseStatus
-    WHERE ($status = '' OR caseStatus = $status)
-    RETURN c.id AS caseId, c.accountKey AS account, c.requesterCompany AS company,
-           c.status AS status, c.subject AS subject, c.priority AS priority, c.kind AS kind,
-           c.requesterName AS requester, c.requesterEmail AS requesterEmail,
-           c.openedOn AS openedOn, c.closedOn AS closedOn, c.replyCount AS replies,
-           c.sourceUrl AS url
-    ORDER BY CASE c.status WHEN 'open' THEN 0 WHEN 'pending' THEN 1 ELSE 2 END, c.openedOn DESC, c.id DESC
+           c.sourceUrl AS url, size(cases) AS openCasesInAll
 
 - name: ChatwootCompanyCases
   description: >-
-    One company's support cases from its NAME, in one step: the contacts whose company is exactly
-    that name give its domain, and that domain's cases come back. Open first and newest first, with
-    subject, status, priority, kind, who raised it, the business days, a link, and the account each
-    case is under. THE answer for "what cases does <company> have", "what is open for <company>" and
-    "how many tickets has <company> raised" when the question gives the company's name. Exact names
-    only: a fragment, or a name that differs by a legal suffix, finds nothing here; use
-    ChatwootFindCompany for that, then ChatwootCasesForCompany with the domain it returns. A name two
-    domains share brings both domains' cases, each row naming its account.
+    One company's support cases from its NAME, in one step, or a row saying there is none. Answers
+    "what cases does <company> have", "what is open for <company>" and "how many tickets has
+    <company> raised". Give the name exactly as the question does, every word of it. `cases` is how many
+    that company has (in the status asked); the rows list them, open first and newest first, with subject,
+    status, priority, kind, who raised it, the business days and a link. When no company has that name,
+    or it has no such case, ONE row comes back with cases 0 and a note saying which: the answer is then
+    none, and a similarly named company's cases are never the answer. One name on two domains brings
+    both, each row naming its company and account.
   synonyms: [ticket, conversation, client, customer]
   outputLabel: CompanyCaseRow
   params:
     company:
       type: string
       required: true
-      description: "The company's name exactly as its contacts give it, capitals and all, e.g. 'Umber Dynamics'. Not a fragment: for a partial name use ChatwootFindCompany."
+      description: "The company's name with EVERY word the question gives it: 'Acme Foods AB' and 'Acme Foods' are two companies, so never shorten it or drop AB, Ltd, Inc, GmbH or Group. Capitals, spaces and punctuation do not matter. Not a domain: ChatwootCasesForCompany takes one."
     status:
       type: string
       default: ""
-      description: "Only this status, exactly: open, pending (Chatwoot's snoozed included) or resolved. Empty = every status."
+      choices: ["", open, pending, resolved]
+      description: "Only this status: open, pending (Chatwoot's snoozed included) or resolved. Empty = every status."
   cypher: |
-    // The contacts' company search finds the name (Chatwoot matches without case and by substring,
-    // so the equality below keeps exactly the name asked); its domains pin the company door, which
-    // asks Chatwoot for that company's cases alone.
-    MATCH (:ChatwootCompanySearch {term: $company})-[:FINDS]->(k:ChatwootContact)
-    WHERE k.company = $company
-    WITH DISTINCT k.accountKey AS account
-    MATCH (:ChatwootCompanyCases {accountKey: account})-[:HAS_CASE]->(c:SupportCase)
-    WHERE c.accountKey = account
-    WITH c, c.status AS caseStatus
-    WHERE ($status = '' OR caseStatus = $status)
-    RETURN c.id AS caseId, c.accountKey AS account, c.requesterCompany AS company,
-           c.status AS status, c.subject AS subject, c.priority AS priority, c.kind AS kind,
-           c.requesterName AS requester, c.requesterEmail AS requesterEmail,
-           c.openedOn AS openedOn, c.closedOn AS closedOn, c.replyCount AS replies,
-           c.sourceUrl AS url
-    ORDER BY CASE c.status WHEN 'open' THEN 0 WHEN 'pending' THEN 1 ELSE 2 END, c.openedOn DESC, c.id DESC
+    // The search reads the names with these letters; the WHERE keeps the one asked for. Its domains pin
+    // the company door, which asks Chatwoot for that company's cases alone.
+    WITH reduce(s = '', ch IN split(toLower($company), '') | CASE WHEN ch =~ '[\\p{L}\\p{N}]' THEN s + ch ELSE s END) AS askedKey,
+         reduce(s = '', ch IN split(toLower($company), '') | CASE WHEN ch =~ '[\\p{L}\\p{N}]' THEN s + ch + '%' ELSE s END) AS pattern
+    OPTIONAL MATCH (:ChatwootCompanySearch {term: pattern})-[:FINDS]->(k:ChatwootContact)
+    WHERE reduce(s = '', ch IN split(toLower(k.company), '') | CASE WHEN ch =~ '[\\p{L}\\p{N}]' THEN s + ch ELSE s END) = askedKey
+    WITH DISTINCT k.accountKey AS account, k.company AS company
+    OPTIONAL MATCH (:ChatwootCompanyCases {accountKey: account})-[:HAS_CASE]->(c:SupportCase)
+    WHERE c.accountKey = account AND ($status = '' OR c.status = $status)
+    WITH account, company, c
+    ORDER BY company, account, CASE c.status WHEN 'open' THEN 0 WHEN 'pending' THEN 1 ELSE 2 END, c.openedOn DESC, c.id DESC
+    WITH account, company, collect(CASE WHEN c IS NULL THEN null ELSE
+            {caseId: c.id, status: c.status, subject: c.subject, priority: c.priority, kind: c.kind,
+             requester: c.requesterName, requesterEmail: c.requesterEmail, openedOn: c.openedOn,
+             closedOn: c.closedOn, replies: c.replyCount, url: c.sourceUrl,
+             note: 'Cases of exactly "' + company + '" only. If the question names it with any other word or suffix (AB, Ltd, Inc, GmbH, Group), these belong to another company.'} END) AS found
+    // A company with no case, and a name with no company, still get a row: the one that says so. The
+    // words are built here, inside the row, because the host prints a RETURN expression back to the
+    // caller (columnSources): written there, every answer would carry the text of every other one.
+    UNWIND CASE WHEN size(found) > 0 THEN found
+                WHEN company IS NULL THEN [{note: 'NO COMPANY NAMED "' + $company + '" on the support desk: it has no support cases. Do not answer with another company, however similar its name. (Only if this result is marked partial: Chatwoot was not fully read, so ask again.) To help with part of a name, or a mistyped one, ChatwootFindCompany with similar: true lists similar names to ask the person about.'}]
+                ELSE [{note: '"' + company + '" is on the support desk and has no ' + $status + (CASE $status WHEN '' THEN '' ELSE ' ' END) + 'cases.'}] END AS row
+    RETURN $company AS askedFor, row.note AS note, company, account, size(found) AS cases,
+           row.caseId AS caseId, row.status AS status,
+           row.subject AS subject, row.priority AS priority, row.kind AS kind, row.requester AS requester,
+           row.requesterEmail AS requesterEmail, row.openedOn AS openedOn, row.closedOn AS closedOn,
+           row.replies AS replies, row.url AS url
 
-# A name becomes candidate domains, never counts. The desk is the only place support keeps the
-# company's name (each contact's own spelling), so the lookup reads it; it returns who the companies
-# are and nothing about their cases, so no single call can report a near-named company's figures.
-# RANKED BY CLOSENESS, NEVER ALPHABETICALLY: the exact company first, then the names nearest to
-# what was asked. A candidate whose name contains the term differs from it only by what was added
-# around it, so its edit distance IS the difference in length, and that is the order; candidates
-# found by their domain alone come after them. In alphabetical order a fragment search led with
-# whichever near name sorted first, and a caller reading the first row took it for the company.
+# The same cases from the company's DOMAIN, for a caller that holds one: a billing or CRM record's
+# accountKey, or the `account` of a row here. The row says whose domain it is, because a domain handed
+# over from a similarly named company is exactly right and answers for the wrong company.
+- name: ChatwootCasesForCompany
+  description: >-
+    One company's support cases from its exact DOMAIN (acme.com), naming the company it belongs to. For
+    a question that gives a company's NAME use ChatwootCompanyCases, which takes the name itself. `company`
+    is who the domain belongs to: if that is not, word for word, the company the question asked about,
+    these are another company's cases and not the answer. `cases` is how many it has (in the status
+    asked); open first and newest first. A domain with no such case gets ONE row with cases 0 and a note.
+    Asks Chatwoot for that company alone: one call per 25 cases.
+  synonyms: [ticket, conversation, client]
+  outputLabel: CompanyCaseRow
+  params:
+    account:
+      type: string
+      required: true
+      description: "The company's domain as the desk records it, e.g. acme.com: no www and no https. Capitals do not matter. Not a name: ChatwootCompanyCases takes one."
+    status:
+      type: string
+      default: ""
+      choices: ["", open, pending, resolved]
+      description: "Only this status: open, pending (Chatwoot's snoozed included) or resolved. Empty = every status."
+  cypher: |
+    OPTIONAL MATCH (:ChatwootCompanyCases {accountKey: toLower(trim($account))})-[:HAS_CASE]->(c:SupportCase)
+    // The door's pin is the company; the graph's own equality keeps exactly that company.
+    WHERE c.accountKey = toLower(trim($account)) AND ($status = '' OR c.status = $status)
+    WITH c ORDER BY CASE c.status WHEN 'open' THEN 0 WHEN 'pending' THEN 1 ELSE 2 END, c.openedOn DESC, c.id DESC
+    WITH collect(CASE WHEN c IS NULL THEN null ELSE
+            {company: c.requesterCompany, account: c.accountKey,
+             caseId: c.id, status: c.status, subject: c.subject, priority: c.priority, kind: c.kind,
+             requester: c.requesterName, requesterEmail: c.requesterEmail, openedOn: c.openedOn,
+             closedOn: c.closedOn, replies: c.replyCount, url: c.sourceUrl,
+             note: 'Cases of "' + coalesce(c.requesterCompany, 'a company with no name recorded') + '" only. If the question names it with any other word or suffix (AB, Ltd, Inc, GmbH, Group), these belong to another company.'} END) AS found
+    UNWIND CASE WHEN size(found) > 0 THEN found
+                ELSE [{note: 'No ' + $status + (CASE $status WHEN '' THEN '' ELSE ' ' END) + 'support case is recorded under the domain "' + $account + '". To ask by a company\'s name use ChatwootCompanyCases. (Only if this result is marked partial: Chatwoot was not fully read, so ask again.)'}] END AS row
+    RETURN $account AS askedFor, row.note AS note, row.company AS company, row.account AS account, size(found) AS cases,
+           row.caseId AS caseId, row.status AS status,
+           row.subject AS subject, row.priority AS priority, row.kind AS kind, row.requester AS requester,
+           row.requesterEmail AS requesterEmail, row.openedOn AS openedOn, row.closedOn AS closedOn,
+           row.replies AS replies, row.url AS url
+
+# Who a name is, never what they have raised. Two searches, because what was given may be a company's
+# name or its domain: the company each contact gave, and the contacts' email.
+#
+# THE FIRST ROWS ANSWER "is there a company called this", yes or no, in words. Similar names are behind
+# `similar: true`, and come without a domain: what they are for is asking the person "did you mean …",
+# and the name the person then confirms goes to ChatwootCompanyCases like any other.
+#
+# Similar is: the name contains what was asked, or they share a word. The word search is what finds a
+# mistyped name ('Acmee Foods' shares 'foods'), and it is why similar names are not free: one call per 15
+# contacts for each word. Ranked by words shared, then by how much longer or shorter the name is.
 - name: ChatwootFindCompany
   description: >-
-    Find support's companies from a name or a fragment of one: candidate company names and domains
-    ONLY, no case counts. THE first step when a question names a company and its domain is not
-    known, or when a company view returned nothing for it. The exact match comes FIRST, with
-    exactName true (its name, or its domain, is exactly what was asked); then the closest names,
-    nearest first (fewest characters added to what was asked), never alphabetically. When an exact
-    record exists, answer for it alone: a candidate whose name differs by a legal suffix, prefix or
-    code is a DIFFERENT company, so report it as a near match in a separate sentence, never as the
-    one asked about, and never its cases as theirs or added to theirs. Asks Chatwoot's contacts
-    for the name and for the domain, one call each per 15 contacts found; it does not read the desk.
+    Whether the support desk knows a company of exactly this name (or domain), and its domain. ONE row per
+    company of that name with exactName true, or ONE row saying NO COMPANY has it: then support has
+    nothing on that company, and the answer is none. For its cases use ChatwootCompanyCases, which takes
+    the name directly and needs no lookup first. similar: true also lists companies with similar names, in
+    the column similarCompany: use it only when the question gives part of a name or may have mistyped it,
+    to ask the person which they meant. Every one is a DIFFERENT company, and its cases are never the
+    asked one's.
   finder: true
   synonyms: [client, customer]
   outputLabel: FoundCompanyRow
@@ -153,39 +190,56 @@
     name:
       type: string
       required: true
-      description: "A company's name, a fragment of it, or part of its domain. Matched as a case-insensitive substring of the name the contact gave and of the domain. When a candidate is named exactly this (exactName true, the first row), answer for that company alone."
+      description: "The company's name with EVERY word the question gives it, or its domain. 'Acme Foods AB' and 'Acme Foods' are two companies: never shorten the name. Capitals, spaces and punctuation do not matter."
+    similar:
+      type: boolean
+      default: false
+      description: "true: also list companies whose name contains this one or shares a word with it. They are other companies."
     limit:
       type: int
-      default: 50
-      description: "Maximum candidates, nearest first."
+      default: 20
+      description: "Maximum similar names, nearest first; the first row says how many there are."
   cypher: |
-    // Two searches, because a name may be the company's or part of its domain: the company the
-    // contacts gave, and their email. Each is a superset (the email search also matches the part
-    // before the @), so the WHERE below keeps exactly what the desk-wide read used to keep.
-    OPTIONAL MATCH (:ChatwootCompanySearch {term: $name})-[:FINDS]->(k:ChatwootContact)
-    WITH collect(DISTINCT [k.company, k.accountKey]) AS byCompany
-    OPTIONAL MATCH (:ChatwootEmailSearch {term: toLower($name)})-[:FINDS]->(e:ChatwootContact)
-    WITH byCompany, collect(DISTINCT [e.company, e.accountKey]) AS byEmail
-    UNWIND byCompany + byEmail AS pair
-    WITH DISTINCT pair[0] AS company, pair[1] AS account
-    WHERE toLower(company) CONTAINS toLower($name) OR account CONTAINS toLower($name)
-    RETURN company, account, company = $name OR account = $name AS exactName
-    ORDER BY exactName DESC,
-             CASE WHEN toLower(coalesce(company, '')) CONTAINS toLower($name) THEN 0 ELSE 1 END,
-             abs(size(coalesce(company, '')) - size($name)),
-             CASE WHEN toLower(coalesce(company, '')) STARTS WITH toLower($name) THEN 0 ELSE 1 END,
-             company, account
-    LIMIT $limit
+    // What was asked, as a domain first: its key is a constant, so it is read whatever the names give.
+    OPTIONAL MATCH (:ChatwootEmailSearch {term: toLower(trim($name))})-[:FINDS]->(e:ChatwootContact)
+    WHERE e.accountKey = toLower(trim($name))
+    WITH collect(DISTINCT CASE WHEN e IS NULL THEN null ELSE [e.company, e.accountKey] END) AS byDomain
+    // Then as a name: the pattern that finds this name however it is typed, and, when similar names are
+    // asked for, the name as it stands and each word of it.
+    UNWIND [reduce(s = '', ch IN split(toLower($name), '') | CASE WHEN ch =~ '[\\p{L}\\p{N}]' THEN s + ch + '%' ELSE s END)]
+           + (CASE WHEN $similar THEN [trim($name)] + [w IN split($name, ' ') WHERE size(w) > 2] ELSE [] END) AS term
+    OPTIONAL MATCH (:ChatwootCompanySearch {term: term})-[:FINDS]->(k:ChatwootContact)
+    WITH byDomain, collect(DISTINCT CASE WHEN k IS NULL THEN null ELSE [k.company, k.accountKey] END) AS read
+    WITH read, [p IN read WHERE reduce(s = '', ch IN split(toLower(p[0]), '') | CASE WHEN ch =~ '[\\p{L}\\p{N}]' THEN s + ch ELSE s END)
+                                = reduce(s = '', ch IN split(toLower($name), '') | CASE WHEN ch =~ '[\\p{L}\\p{N}]' THEN s + ch ELSE s END)] + byDomain AS exact
+    WITH exact, [p IN read WHERE $similar AND NOT p IN exact | p[0]] AS similar
+    UNWIND (CASE WHEN size(exact) > 0
+                 THEN [p IN exact | {rank: 0, company: p[0], account: p[1],
+                         note: '"' + coalesce(p[0], p[1]) + '" only. If the question names it with any other word (AB, Ltd, Inc, GmbH, Group), that is another company: look up the whole name.'}]
+                 ELSE [{rank: 0, note: 'NO COMPANY NAMED "' + $name + '" on the support desk: it has no support cases. Do not answer with another company, however similar its name. (Only if this result is marked partial: Chatwoot was not fully read, so ask again.)'
+                         + (CASE WHEN $similar THEN ' Similar names found, to ask the person about and not to answer with: ' + toString(size(similar)) + '.' ELSE ' To help with part of a name, or a mistyped one, similar: true lists similar names to ask the person about.' END)}] END)
+           + [c IN similar | {rank: 1, similar: c, note: 'A different company, not "' + $name + '".',
+                              shared: size([w IN split(toLower($name), ' ') WHERE w IN split(toLower(c), ' ')]),
+                              away: abs(size(c) - size($name))}] AS row
+    WITH DISTINCT row
+    ORDER BY row.rank, row.shared DESC, row.away, row.similar, row.company, row.account
+    LIMIT $limit + 1
+    RETURN $name AS askedFor, row.note AS note, row.account IS NOT NULL AS exactName, row.company AS company,
+           row.account AS account, row.similar AS similarCompany
 
 # Words in a thread, found by Chatwoot's own search: the threads read are only the ones it found,
 # where reading every case's thread to look was one call per case on the desk. The graph then keeps
 # the messages that contain the text, so a row is a message that says it, not merely a case.
 - name: ChatwootCasesMentioning
   description: >-
-    The messages that contain some text, with the case each is on, newest first. THE answer for
-    "which customers mentioned <words>", "who has written about <topic>" and "find the case where
-    someone said <phrase>". Chatwoot's own search finds the cases, so only their threads are read.
-    Customer and agent messages (private notes included); not Chatwoot's activity lines.
+    The messages that contain some text, with the case and company of each, newest first, up to `limit`.
+    Answers "which customers mentioned <words>", "who has written about <topic>" and "find the case
+    where someone said <phrase>". Every row carries casesInAll and messagesInAll, how many there are
+    altogether: when messagesInAll is more than the rows returned, the list is cut. Customer and agent
+    messages (private notes included, fromCustomer and internal say which), in cases of every status; not
+    Chatwoot's activity lines, not the case's subject, and not past the first 1,000 messages of one
+    thread, which is all Chatwoot returns. Chatwoot's own search finds the cases, so only
+    their threads are read.
   synonyms: [ticket, conversation]
   outputLabel: CaseMentionRow
   params:
@@ -196,44 +250,56 @@
     limit:
       type: int
       default: 100
-      description: "Maximum messages returned."
+      description: "Maximum messages returned; messagesInAll counts them all."
   cypher: |
     MATCH (:ChatwootTextSearch {text: $text})-[:HAS_CASE]->(c:SupportCase)
     MATCH (c)-[:HAS_MESSAGE]->(m:ChatwootMessage)
     // Exactly what Chatwoot searched: customer (0) and agent (1) messages, the text anywhere, case
     // ignored. The search found the cases; this finds the messages in them that say it.
     WHERE m.messageType IN [0, 1] AND toLower(m.body) CONTAINS toLower($text)
-    RETURN c.id AS caseId, c.accountKey AS account, c.subject AS subject, c.status AS status,
-           m.id AS messageId, m.fromCustomer AS fromCustomer, m.internal AS internal,
-           m.sentOn AS sentOn, m.body AS message, c.sourceUrl AS url
-    ORDER BY m.sentAt DESC, m.id DESC
-    LIMIT $limit
+    WITH c, m ORDER BY m.sentAt DESC, m.id DESC
+    WITH collect({c: c, m: m}) AS said, count(DISTINCT c.id) AS casesInAll
+    UNWIND said[0..$limit] AS row
+    WITH row.c AS c, row.m AS m, casesInAll, size(said) AS messagesInAll
+    RETURN c.id AS caseId, c.accountKey AS account, c.requesterCompany AS company, c.subject AS subject,
+           c.status AS status, m.id AS messageId, m.fromCustomer AS fromCustomer, m.internal AS internal,
+           m.sentOn AS sentOn, m.body AS message, c.sourceUrl AS url, casesInAll, messagesInAll
 
 - name: ChatwootOpenCasesByAccount
   description: >-
-    Open cases counted per company, busiest first. Also how many are urgent or high priority, and
-    the replies across them. THE answer for "which customers have the most open support cases"
-    and "who is struggling". A company absent from this list has nothing open. Reads the whole
-    open desk.
+    Companies by how many OPEN cases they have, busiest first, up to `limit` of them. Also how many are
+    urgent or high priority, and the replies across them. Answers "which customers have the most
+    open support cases" and "who is struggling". companiesInAll on every row is how many companies have an
+    open case: a company not listed may be past the limit, so absence here is not "none" (for one company
+    use ChatwootCompanyCases). tiedButNotListed is how many unlisted companies have as many open cases as
+    the last one listed: when it is not 0, say that the list's end is a tie. Pending and resolved cases are
+    not counted. Reads the whole open desk.
   synonyms: [ticket, conversation, client]
   outputLabel: AccountCaseLoadRow
   params:
     limit:
       type: int
       default: 50
-      description: "Maximum companies returned."
+      description: "Maximum companies returned; companiesInAll counts them all."
   cypher: |
-    MATCH (d:ChatwootDesk {status:'open'})-[:HAS_CASE]->(c:SupportCase)
-    RETURN c.accountKey AS account, c.requesterCompany AS company, count(c) AS openCases,
-           sum(CASE WHEN c.priority IN ['urgent', 'high'] THEN 1 ELSE 0 END) AS urgentOrHighCases,
-           sum(c.replyCount) AS replies
+    MATCH (:ChatwootDesk {status:'open'})-[:HAS_CASE]->(c:SupportCase)
+    WITH c.accountKey AS account, c.requesterCompany AS company, count(c) AS openCases,
+         sum(CASE WHEN c.priority IN ['urgent', 'high'] THEN 1 ELSE 0 END) AS urgentOrHighCases,
+         sum(c.replyCount) AS replies
     ORDER BY openCases DESC, urgentOrHighCases DESC, account
-    LIMIT $limit
+    WITH collect({account: account, company: company, openCases: openCases,
+                  urgentOrHighCases: urgentOrHighCases, replies: replies}) AS every
+    WITH every, every[0..$limit] AS listed
+    UNWIND listed AS row
+    RETURN row.account AS account, row.company AS company, row.openCases AS openCases,
+           row.urgentOrHighCases AS urgentOrHighCases, row.replies AS replies,
+           size(every) AS companiesInAll,
+           size([x IN every[$limit..] WHERE x.openCases = last(listed).openCases]) AS tiedButNotListed
 
 - name: ChatwootCaseCounts
   description: >-
     How many cases the desk holds in each status: open, pending (Chatwoot's snoozed included) and
-    resolved; a status with no case is not listed. THE answer for "how many support cases are open"
+    resolved; a status with no case is not listed. Answers "how many support cases are open"
     and "how many have we resolved"; for one priority use ChatwootCaseCountsAtPriority. Chatwoot
     counts each status itself and no case is read; filtered to one status (`where`), it asks for
     that status's count alone.
@@ -247,16 +313,17 @@
 - name: ChatwootCaseCountsAtPriority
   description: >-
     How many cases of one priority the desk holds in each status: open, pending (snoozed included)
-    and resolved. THE answer for "how many urgent cases are open" and "how many high-priority cases
+    and resolved. Answers "how many urgent cases are open" and "how many high-priority cases
     are pending". Chatwoot counts each status at that priority itself and no case is read; filtered
-    to one status (`where`), it asks for that one count.
+    to one status (`where`), it asks for that one count. A case with no priority set is in none of the four.
   synonyms: [ticket, conversation]
   outputLabel: CaseCountRow
   params:
     priority:
       type: string
       required: true
-      description: "The priority, exactly: urgent, high, medium or low."
+      choices: [urgent, high, medium, low]
+      description: "The priority: urgent, high, medium or low."
   cypher: |
     MATCH (:ChatwootDesk {status:'all'})-[:HAS_CASE]->(c:SupportCase)
     WHERE c.priority = $priority
@@ -266,8 +333,8 @@
 - name: ChatwootCompanies
   description: >-
     Cases per company, busiest first, optionally only those opened in a window of business days,
-    with each company's name beside its domain. Also how many are still open or pending. THE answer
-    for "which companies does support deal with" and "which company opened the most cases in
+    with each company's name beside its domain. Every status is counted; openOrPendingCases is how many of them are not resolved. A window leaves out a case with no opened day. Answers
+    "which companies does support deal with" and "which company opened the most cases in
     <period>". Name a company by its name, with its domain in parentheses. Reading it also keys each
     company to the business vocabulary's CustomerAccount, which is how an account-level surface comes
     to know about a company only support has heard of. Reads every case on the desk; a window reads

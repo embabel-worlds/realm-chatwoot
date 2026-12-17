@@ -40,14 +40,15 @@ how the rest of the business finds out what they know.
   and `ChatwootContact`.
 - `producers/` — the desk by status, one company's cases by domain, the cases Chatwoot's search
   finds for some text, a conversation's thread, and contacts by company name or by email.
-- `views/` — `ChatwootOpenCases` (filterable by priority), `ChatwootFindCompany` (a name or
-  fragment to candidate company names and domains, no counts; the exact match first and flagged,
-  then the nearest names; asks the contacts, never reads the desk), `ChatwootCasesForCompany`,
-  `ChatwootCasesMentioning`, `ChatwootOpenCasesByAccount`, `ChatwootCaseCounts`, `ChatwootCaseCountsAtPriority`,
-  `ChatwootCompanies` (cases per company, optionally over a window of the day each was opened).
-  All prefixed: view names resolve globally across realms. A company is its
-  domain, matched exactly: a near name is a different company with a different domain, and no
-  rows for a domain is the answer.
+- `views/` — `ChatwootOpenCases` (filterable by priority), `ChatwootCompanyCases` (one company's cases
+  from its name), `ChatwootCasesForCompany` (from its domain), `ChatwootFindCompany` (is there a company
+  of this name, and its domain), `ChatwootCasesMentioning`, `ChatwootOpenCasesByAccount`,
+  `ChatwootCaseCounts`, `ChatwootCaseCountsAtPriority`, `ChatwootCompanies` (cases per company,
+  optionally over a window of the day each was opened). All prefixed: view names resolve globally across
+  realms.
+- `tests/accuracy.py` — every view against Chatwoot's plain listings: exactly the right rows, and that a
+  caller is told what was left out. `tests/accuracy-questions.py` writes questions in plain words with
+  their answers computed from Chatwoot, for a model to be measured on.
 - `tests/verify.sh` — ground truth from Chatwoot itself, then the traversal by the
   vocabulary's labels, then the views, then what they COST: one company without the desk door,
   a thread read whole, words found by Chatwoot's search. Exact equality, one command.
@@ -57,6 +58,25 @@ how the rest of the business finds out what they know.
   `VERIFY_WRITES=1`.
 - `stack/` — a disposable Chatwoot in Docker with its first boot automated.
 - `seed/load_book.py` — loads the support part of a product-neutral book.
+
+## What a name is told
+
+A company is asked for by its whole name. Capitals, spaces and punctuation are typing and do not matter;
+any other word does, a legal suffix included: 'Acme AB' is not 'Acme'.
+
+| Asked for | `ChatwootCompanyCases` and `ChatwootFindCompany` answer |
+|---|---|
+| a name one company has | that company alone, with the name asked (`askedFor`) and its own (`company`) on every row; the finder adds that the name with any other word is another company |
+| a name a company has, with no such case | one row, `cases` 0: `"<name>" is on the support desk and has no open cases.` |
+| a name nobody has | one row, `cases` 0: `NO COMPANY NAMED "<name>" on the support desk: it has no support cases. Do not answer with another company, however similar its name.` It says how to look for similar names, not whether there are any |
+| the same, with the finder's `similar: true` | that row, then similar names in their own column, `similarCompany`, with no domain |
+
+A row with `cases` 0 carries a null `caseId`: count `cases`, not rows. The row says so in words because
+"no rows" is ambiguous, and because the host marks it `FETCHED_NOT_MATCHED` when the search read similar
+names on the way. Cypher cannot tell a search that failed from one that found nobody; the host marks such
+a result partial, and the row says to ask again when it is.
+
+Every view that lists up to `limit` rows says how many there are altogether, in a column.
 
 ## What a question costs
 
@@ -70,14 +90,15 @@ of what it costs:
 | everything open, busiest companies | `ChatwootDesk` | one per 25 cases in that status (a count alone: one) |
 | cases opened, updated or closed after or before a day — `WHERE c.openedOn > '2026-09-01'` | `ChatwootDesk`, the window sent to Chatwoot | one per 25 cases in the window, a count too |
 | one company's cases — `WHERE c.accountKey = 'acme.com'` | `ChatwootCompanyCases`, taken by the engine itself | one per 25 of that company's cases (a count alone: one) |
-| a company's domain from its name — `ChatwootFindCompany` | `ChatwootCompanySearch`, `ChatwootEmailSearch` | one per 15 contacts found by each (was the whole desk: 69 calls for 1,717 cases) |
+| one company's cases from its name — `ChatwootCompanyCases` | `ChatwootCompanySearch`, then `ChatwootCompanyCases` | two; one when nobody has the name |
+| a company's domain from its name — `ChatwootFindCompany` | `ChatwootCompanySearch`, `ChatwootEmailSearch` | two; `similar: true` adds one per 15 contacts for each word of the name |
 | which cases say some words | `ChatwootTextSearch` | one per 25 cases found, then one thread read per case found |
 | a case's thread | `HAS_MESSAGE` | one per case, cached until something is said in it |
 
 A query that pins a case's `accountKey` — inline, by `WHERE`, or with an `IN` list — goes through
 the company door without naming it, because the join declares `materializedKeyField: accountKey`.
 On the company door a status of `open` or `resolved` and a priority are sent to Chatwoot too;
-`pending` is not, because the graph's pending includes Chatwoot's snoozed. On the desk door a
+`pending` is not, so it is kept from that company's cases in the graph. On the desk door a
 bare business day under `>`, `>=`, `<` or `<=` (`c.openedOn >= '2026-09-01'`, also `updatedOn` and
 `closedOn`) is sent, so a dated question reads only its window, and so are a status of `open` or
 `resolved` and a priority on the case.
@@ -92,15 +113,13 @@ What is NOT pushed, and why:
 - **`createdAt` and `lastActivityAt`.** Chatwoot filters them by the day and the graph holds epoch
   seconds, so no bound in the graph's terms names the day Chatwoot compares. Use the business days.
 
-- **`WHERE c.status = 'pending'`** reads the desk at `all` and filters: the graph's pending folds in
-  Chatwoot's snoozed, which one Chatwoot status cannot say. `open` and `resolved` are sent.
 - **Words in a thread through `(c)-[:HAS_MESSAGE]->(m) WHERE m.body CONTAINS …`**: a filter on
   the message cannot narrow which conversations are read, so that shape reads one thread per case.
   Start from `ChatwootTextSearch` (or the `ChatwootCasesMentioning` view) and only the threads
   Chatwoot found are read.
 - **The requester's email or company name**: Chatwoot's conversation filter cannot test the
-  contact. `accountKey` is the company key; `ChatwootFindCompany` (or `ChatwootCompanySearch`)
-  turns a name into it through the contacts.
+  contact. `accountKey` is the company key; `ChatwootCompanyCases` goes from a name to it through the
+  contacts.
 
 Chatwoot's `/search/messages` is not used for text: it looks back three months only, and with
 full-text search switched on it matches whole words, so it would find fewer cases than contain the
@@ -188,10 +207,14 @@ work, because no CRM realm can produce an `accountKey` yet: Odoo holds a website
 
 ## Things found the hard way
 
-- An **optional view filter must test a plain variable**, after a `WITH`. Written against the
-  node (`$p = '' OR c.priority = $p`), the engine lifts `c.priority = ''` out of the `OR` as a
-  predicate on the fetched records, and an empty parameter filters out every row — a view that
-  returns nothing, with no warning. `tests/verify.sh` is what caught it.
+- Chatwoot's **contact filter leaves `%` a wildcard** (it is an ILIKE that does not escape it), so
+  `a%c%m%e%` finds 'Acme' however it is spaced or punctuated. `ChatwootCompanyCases` and
+  `ChatwootFindCompany` search with it and keep the exact name in the graph. A Chatwoot that began to
+  escape it would answer "no company" for every name: `tests/accuracy.py` is what would say so.
+- A **RETURN expression is printed back to the caller** (`columnSources`). A `CASE` holding the words "no
+  company of that name" put them in every answer, so the words are built inside the row.
+- **Several searches keyed by computed variables in one query are refused** (`PARTIAL_RESULT: the key … is
+  computed from`), where one is not. The finder runs its name searches as one `UNWIND` over terms.
 - A **path parameter needs string mode** (`keyTemplate: "{key}"` with `"{keys}"` in `args`).
   List mode asked Chatwoot for conversation `[182]`.
 - The host reads producer YAML **without resolving anchors**, so the two conversation
