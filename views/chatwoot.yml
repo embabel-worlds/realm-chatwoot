@@ -109,7 +109,7 @@
             {caseId: c.id, status: c.status, subject: c.subject, priority: c.priority, kind: c.kind,
              requester: c.requesterName, requesterEmail: c.requesterEmail, openedOn: c.openedOn,
              closedOn: c.closedOn, replies: c.replyCount, url: c.sourceUrl,
-             note: 'Cases of "' + company + '" only.'} END) AS found
+             note: 'Cases of exactly "' + company + '" only. If the question names it with any other word or suffix (AB, Ltd, Inc, GmbH, Group), these belong to another company.'} END) AS found
     // A company with no case, and a name with no company, still get a row: the one that says so. The
     // words are built here, inside the row, because the host prints a RETURN expression back to the
     // caller (columnSources): written there, every answer would carry the text of every other one.
@@ -155,7 +155,7 @@
              caseId: c.id, status: c.status, subject: c.subject, priority: c.priority, kind: c.kind,
              requester: c.requesterName, requesterEmail: c.requesterEmail, openedOn: c.openedOn,
              closedOn: c.closedOn, replies: c.replyCount, url: c.sourceUrl,
-             note: 'Cases of "' + coalesce(c.requesterCompany, 'a company with no name recorded') + '" only. A question naming any other company is not answered by this row.'} END) AS found
+             note: 'Cases of "' + coalesce(c.requesterCompany, 'a company with no name recorded') + '" only. If the question names it with any other word or suffix (AB, Ltd, Inc, GmbH, Group), these belong to another company.'} END) AS found
     UNWIND CASE WHEN size(found) > 0 THEN found
                 ELSE [{note: 'No ' + $status + (CASE $status WHEN '' THEN '' ELSE ' ' END) + 'support case is recorded under the domain "' + $account + '". To ask by a company\'s name use ChatwootCompanyCases. (Only if this result is marked partial: Chatwoot was not fully read, so ask again.)'}] END AS row
     RETURN $account AS askedFor, row.note AS note, row.company AS company, row.account AS account, size(found) AS cases,
