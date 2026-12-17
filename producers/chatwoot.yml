@@ -314,6 +314,11 @@
   args:
     assignee_type: all
     sort_by: created_at_asc
+  # Neither leaves a conversation out. `all` is every assignee and nobody: on a running desk the search
+  # found the same conversations with it, without it, and as the assigned and unassigned ones together.
+  # `sort_by` is an order. What the search does leave out is not in these arguments: conversations in
+  # inboxes the token's user cannot see.
+  restricts: { assignee_type: nothing, sort_by: nothing }
   orderedBy: [{ property: createdAt }]
   paging: { style: page, param: page, size: 25, maxPages: 200 }
   # The search takes the text and nothing else a case carries.
@@ -368,6 +373,11 @@
   args:
     after: 0
     before: 2147483648
+  # The two bounds leave no message out: ids start above 0, and a `before` above 2147483647 sets no upper
+  # bound (the same thread came back with before at 2^40). They are what makes Chatwoot return the thread
+  # and not its latest 20. The endpoint's own cap of 1,000 messages is not theirs, and no argument lifts it:
+  # the type and ChatwootCasesMentioning say so.
+  restricts: { after: nothing, before: nothing }
   # The thread comes back whole or not at all — the endpoint has no filter — so a `messageType = 0`
   # in a query is always applied graph-side. Declared empty so the engine knows that is the source's
   # shape and not a missing rule.

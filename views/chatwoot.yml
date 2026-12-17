@@ -237,7 +237,8 @@
     where someone said <phrase>". Every row carries casesInAll and messagesInAll, how many there are
     altogether: when messagesInAll is more than the rows returned, the list is cut. Customer and agent
     messages (private notes included, fromCustomer and internal say which), in cases of every status; not
-    Chatwoot's activity lines, and not the case's subject. Chatwoot's own search finds the cases, so only
+    Chatwoot's activity lines, not the case's subject, and not past the first 1,000 messages of one
+    thread, which is all Chatwoot returns. Chatwoot's own search finds the cases, so only
     their threads are read.
   synonyms: [ticket, conversation]
   outputLabel: CaseMentionRow
