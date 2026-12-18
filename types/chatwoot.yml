@@ -154,7 +154,7 @@
     requesterEmail: "The contact's email address."
     requesterName: "The contact's name."
     requesterCompany: { description: "The company name the contact gave, as they wrote it. Not a key; accountKey is. Compare it exactly: a name differing by a legal suffix, prefix or code is a different company.", metadata: { canonical: name } }
-    openedOn: { format: yyyy-MM-dd, description: "The business day the customer raised it (custom attribute opened_on)." }
+    openedOn: { format: yyyy-MM-dd, description: "The business day the customer raised the case. Count or filter what was opened by this, never by createdAt, which is when the row was created." }
     updatedOn: { format: yyyy-MM-dd, description: "The business day anything last happened on it (custom attribute updated_on)." }
     closedOn: { format: yyyy-MM-dd, description: "The business day it was resolved (custom attribute closed_on); null while not resolved." }
     replyCount: { type: int, description: "How many replies the thread has had, as the desk counts them (custom attribute reply_count)." }
@@ -162,7 +162,7 @@
     labels: { type: any, description: "Chatwoot's labels on the conversation, a list of words." }
     tags: { type: any, description: "The same labels, under the business vocabulary's name for them." }
     waitingSince: { type: int, format: "Unix epoch seconds", description: "Since when the customer has been waiting for a reply; 0 when they are not." }
-    createdAt: { type: int, format: "Unix epoch seconds", description: "When Chatwoot created the conversation row. Not the business day; openedOn is." }
+    createdAt: { type: int, format: "Unix epoch seconds", description: "When the row was created in Chatwoot (on imported data, the day of the import), not when the case was raised. For when it was opened, use openedOn." }
     lastActivityAt: { type: int, format: "Unix epoch seconds", description: "The latest message of any kind in the thread. Moves on every new message." }
     deskStatus: "Echo of the ChatwootDesk status this case was fetched under (Chatwoot's word, e.g. all or snoozed)."
     accountKeyAsked: "Echo of the company domain this case was fetched under."
