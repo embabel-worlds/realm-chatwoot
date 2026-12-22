@@ -159,8 +159,8 @@
     closedOn: { format: yyyy-MM-dd, description: "The business day it was resolved (custom attribute closed_on); null while not resolved." }
     replyCount: { type: int, description: "How many replies the thread has had, as the desk counts them (custom attribute reply_count)." }
     caseRef: "The desk's own reference for the case, where it keeps one (custom attribute case_id)."
-    labels: { type: any, description: "Chatwoot's labels on the conversation, a list of words." }
-    tags: { type: any, description: "The same labels, under the business vocabulary's name for them." }
+    labels: { type: any, cardinality: LIST, description: "Chatwoot's labels on the conversation, a list of words: match one with 'x' IN c.labels." }
+    tags: { type: any, cardinality: LIST, description: "The same labels, under the business vocabulary's name for them: a list too." }
     waitingSince: { type: int, format: "Unix epoch seconds", description: "Since when the customer has been waiting for a reply; 0 when they are not." }
     createdAt: { type: int, format: "Unix epoch seconds", description: "When the row was created in Chatwoot (on imported data, the day of the import), not when the case was raised. For when it was opened, use openedOn." }
     lastActivityAt: { type: int, format: "Unix epoch seconds", description: "The latest message of any kind in the thread. Moves on every new message." }
