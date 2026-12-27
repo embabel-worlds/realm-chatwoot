@@ -31,3 +31,6 @@ throws instead of answering from part of the data.
 `wasm/commands.ts` holds what the team can do to a conversation (`assign`, `unassign`, `addNote`,
 `reply`) and `neighbors()`, which every type has. Each command calls one of the realm's write
 operations. `neighbors()` only reads, and says so.
+
+The four that write don't work yet: Worlds refuses them before anything is sent. Use the operations
+`chatwootMessageCreate` and `chatwootConversationAssign` instead; the README says why.

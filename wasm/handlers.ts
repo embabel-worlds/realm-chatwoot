@@ -66,7 +66,7 @@ export class ChatwootConversation extends ChatwootConversationCommands {
       awaiting: waiting,
       status: text(thread[0].status),
       waitingSince: iso(waitingSince),
-      hoursWaiting: waiting ? Math.floor((Date.now() / 1000 - (waitingSince as number)) / 3600) : 0,
+      hoursWaiting: waiting ? Math.max(0, Math.floor((Date.now() / 1000 - (waitingSince as number)) / 3600)) : 0,
       lastCustomerMessage: lastCustomer && { at: iso(lastCustomer.sentAt), body: lastCustomer.body },
       lastReply: lastReply && { at: iso(lastReply.sentAt), body: lastReply.body },
       unansweredCustomerMessages: fromCustomer.filter((m) => lastReply === null || (m.id ?? 0) > (lastReply.id ?? 0)).length,

@@ -32,4 +32,10 @@ exactly, or no cases for the exact domain, is the answer.
 | "Is it escalated?" | read `c.status` and `c.priority` | escalated is open at urgent or high priority |
 | "How long has it been open?" | read `c.openedOn` | the day it was opened; count from there |
 
+To write, don't call `c.addNote()`, `c.reply()`, `c.assign()` or `c.unassign()`: Worlds refuses them for
+now. Call the realm's operations, with the conversation's number as `conversation_id`:
+`chatwootMessageCreate` with `content`, `message_type: "outgoing"` and `private` (`true` is a note only
+agents see; `false` reaches the customer and cannot be recalled), or `chatwootConversationAssign` with
+`assignee_id` or `team_id` (`assignee_id: 0` unassigns).
+
 One script: find, then call. Caseload-wide questions (busiest companies, totals) are the realm's views.

@@ -66,3 +66,44 @@ test("the compiled tier's commands are carried over with the same Chatwoot calls
     { conversation_id: 7, assignee_id: 0 },
   ]);
 });
+
+test("an id is a string in the graph: it is sent as a number, and still marks this case", async () => {
+  const g = stubGateway([
+    ["HAS_MESSAGE", { rows: [row({ messageId: null })] }],
+    ["RETURN c.id AS id", { rows: [{ id: 7, status: "open", openedOn: "2026-06-01" }] }],
+  ]);
+  const c = instance(ChatwootConversation, { id: "7", accountKey: "acme.com" }, g);
+  assert.equal((await c.awaitingReply()).lastCustomerMessage, null);
+  assert.equal(g.sent[0].params.id, 7);
+  assert.equal((await c.accountOpenCases()).cases[0].thisCase, true);
+});
+
+test("a wait that began a moment ahead of this clock is no hours, not minus one", async () => {
+  const g = stubGateway([["HAS_MESSAGE", { rows: [row({ waitingSince: Math.floor(Date.now() / 1000) + 30, messageId: null })] }]]);
+  const r = await instance(ChatwootConversation, { id: 7, accountKey: "acme.com" }, g).awaitingReply();
+  assert.deepEqual([r.awaiting, r.hoursWaiting], [true, 0]);
+});
+
+test("no answer from a read that failed, was cut short, or did not find the case", async () => {
+  const ask = (answer) => instance(ChatwootConversation, { id: 7, accountKey: "acme.com" }, stubGateway([["MATCH", answer]]));
+  const some = [row({ id: 7, messageId: 1, messageType: 0 })];
+  for (const warning of ["PRODUCER_ERROR: Chatwoot answered 500", "PARTIAL_RESULT: 40 pages were read"]) {
+    await assert.rejects(() => ask({ rows: some, warnings: [warning] }).awaitingReply(), /could not be read in full/);
+    await assert.rejects(() => ask({ rows: some, warnings: [warning] }).accountOpenCases(), /could not be read in full/);
+  }
+  const full = { rows: Array.from({ length: 512 }, () => some[0]) };
+  await assert.rejects(() => ask(full).awaitingReply(), /more than 511 records/);
+  await assert.rejects(() => ask(full).accountOpenCases(), /more than 511 records/);
+  await assert.rejects(() => ask({ rows: [] }).awaitingReply(), /not among acme\.com's cases/);
+  // Advice about a query leaves nothing out.
+  assert.equal((await ask({ rows: some, warnings: ["FILTERED_IN_GRAPH: status"] }).accountOpenCases()).open, 1);
+});
+
+test("neighbors asks the graph about this case, and passes the options on", async () => {
+  const asked = [];
+  const g = { kg: { neighbors: async (args) => { asked.push(args); return []; } } };
+  const c = instance(ChatwootConversation, { id: 7 }, g);
+  await c.neighbors();
+  await c.neighbors({ hops: 2 });
+  assert.deepEqual(asked, [{ id: 7 }, { id: 7, hops: 2 }]);
+});

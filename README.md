@@ -154,9 +154,9 @@ then refresh the realm (`realm_refresh`), which builds it again.
 
 The first two only read, and are declared `@Reads()`, so Worlds runs them with writes refused.
 
-**The other four are refused in current Worlds**, before anything is sent, because it doesn't let this
-realm's methods call Chatwoot's API. Until it does, call the write operations themselves,
-`chatwootConversationAssign` and `chatwootMessageCreate`.
+**The other four don't work yet.** Worlds refuses them before anything is sent, because this realm doesn't
+declare Chatwoot's API in the form Worlds needs before a method may call it. Until it does, call the write
+operations themselves, `chatwootConversationAssign` and `chatwootMessageCreate`.
 
 ## Setup
 
