@@ -1,11 +1,10 @@
 import { describe, it, expect, vi } from "vitest";
-import { entityForTest, mockGateway } from "@embabel/runtime-types";
-import { ChatwootConversation } from "../src/api/conversation";
-import type { ChatwootWriteGateway } from "../src/api/chatwoot";
+import { ChatwootConversation } from "../wasm/handlers";
+import { entityForTest } from "./realm-types";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function conversation(chatwoot: Record<string, (args: any) => any>) {
-  return entityForTest(ChatwootConversation, { id: "2241", subject: "Export fails" }, mockGateway<ChatwootWriteGateway>({ chatwoot }));
+  return entityForTest(ChatwootConversation, { id: "2241", subject: "Export fails" }, { chatwoot });
 }
 
 describe("ChatwootConversation", () => {
@@ -36,7 +35,7 @@ describe("ChatwootConversation", () => {
 
   it("sends nothing empty, and nothing to an id that is not Chatwoot's", async () => {
     await expect(conversation({ chatwootMessageCreate: vi.fn() }).addNote("  ")).rejects.toThrow(/some text/);
-    const bad = entityForTest(ChatwootConversation, { id: "globex.io" }, mockGateway<ChatwootWriteGateway>({ chatwoot: {} }));
+    const bad = entityForTest(ChatwootConversation, { id: "globex.io" }, { chatwoot: {} });
     await expect(bad.reply("hi")).rejects.toThrow(/not a Chatwoot conversation id/);
   });
 });

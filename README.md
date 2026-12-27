@@ -18,7 +18,7 @@ how the rest of the business finds out what they know.
 
 ## What's inside
 
-- `apis/` — five operations of Chatwoot's application API, vendored and curated, each with
+- `apis/` — six operations of Chatwoot's application API, vendored and curated, each with
   what was found by calling it or reading its source: the filter endpoint takes a status and a
   window on a date attribute, and its `values` is **not** an IN-list; `q` searches message text and then ignores `status`; a thread asked for
   without `after`/`before` is only its latest 20 messages. Two of them write:
@@ -46,6 +46,14 @@ how the rest of the business finds out what they know.
   `ChatwootCaseCounts`, `ChatwootCaseCountsAtPriority`, `ChatwootCompanies` (cases per company,
   optionally over a window of the day each was opened). All prefixed: view names resolve globally across
   realms.
+- `realm.ts` — says that the classes in `wasm/` are this realm's types, and carries the realm's name,
+  version and description, which must match `realm.yml`. Everything else stays in the folders above.
+- `wasm/` — the methods on a conversation, in TypeScript. Worlds builds them to WebAssembly when the
+  realm is installed, so no built file is kept here. `wasm/METHODS.md` says what each answers and why.
+- `skills/chatwoot-support/` — tells an agent how to find one case exactly, and which method answers
+  which question.
+- `tests/*.test.ts`, `tests/methods/` — unit tests of the methods and of the declarations around them:
+  `npm test`. They need no Chatwoot.
 - `tests/accuracy.py` — every view against Chatwoot's plain listings: exactly the right rows, and that a
   caller is told what was left out. `tests/accuracy-questions.py` writes questions in plain words with
   their answers computed from Chatwoot, for a model to be measured on.
@@ -127,11 +135,13 @@ words. The list endpoint's `q` matches text anywhere in a customer or agent mess
 
 ## Working on a conversation you found
 
-`ChatwootConversation` carries methods, written in TypeScript in `src/api/conversation.ts`, so a
-conversation found by a query is worked on where it is found:
+`ChatwootConversation` carries methods, written in TypeScript in `wasm/`, so a conversation found by a
+query is worked on where it is found:
 
 | Method | Does |
 |---|---|
+| `awaitingReply()` | says whether the customer is waiting on us and since when, with the last words from each side |
+| `accountOpenCases()` | lists the open and pending cases of the same company, and counts them |
 | `assign({agentId?, teamId?})` | puts it in an agent's or a team's queue |
 | `unassign()` | takes it out of the queue |
 | `addNote(text)` | an internal note only agents see |
@@ -139,8 +149,14 @@ conversation found by a query is worked on where it is found:
 
 Writing for the team and writing to the customer are separate methods, not a flag, so a reply is
 never sent by accident. Read with `gateway.cypher.query`, bind a row with `state.set`, then call
-the method on `state.get(...)`. To change one: edit `src/api/`, `npm test`, `npm run build`, and
-commit `dist/` with it.
+the method on `state.get(...)`. To change one: edit `wasm/`, run `npm run typecheck` and `npm test`,
+then refresh the realm (`realm_refresh`), which builds it again.
+
+The first two only read, and are declared `@Reads()`, so Worlds runs them with writes refused.
+
+**The other four don't work yet.** Worlds refuses them before anything is sent, because this realm doesn't
+declare Chatwoot's API in the form Worlds needs before a method may call it. Until it does, call the write
+operations themselves, `chatwootConversationAssign` and `chatwootMessageCreate`.
 
 ## Setup
 

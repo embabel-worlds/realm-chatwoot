@@ -1,5 +1,5 @@
 # Chatwoot's application API — vendored and curated, not generated. Chatwoot publishes a very
-# wide spec; this pins the five operations the realm's producers and methods actually use, each with
+# wide spec; this pins the six operations the realm's producers and methods actually use, each with
 # the facts about it that were found by calling it or reading its source (what narrows, what
 # silently does not).
 #
@@ -17,3 +17,14 @@
   type: openapi
   auth: api-key
   token-env: CHATWOOT_API_TOKEN
+  # Every operation of the spec. The two filters are POSTs that only read: listed here and not in
+  # write-operation-ids, they count as reads, so a method declared @Reads() may use the producers
+  # that call them.
+  operation-ids:
+    - chatwootConversationsList
+    - chatwootConversationsFilter
+    - chatwootConversationMessages
+    - chatwootContactsFilter
+  write-operation-ids:
+    - chatwootMessageCreate
+    - chatwootConversationAssign
