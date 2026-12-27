@@ -18,20 +18,34 @@ how the rest of the business finds out what they know.
 
 ## What's inside
 
-- `apis/` — six operations of Chatwoot's application API, vendored and curated, each with
+- `apis/` — seven operations of Chatwoot's application API, vendored and curated, each with
   what was found by calling it or reading its source: the filter endpoint takes a status and a
   window on a date attribute, and its `values` is **not** an IN-list; `q` searches message text and then ignores `status`; a thread asked for
-  without `after`/`before` is only its latest 20 messages. Two of them write:
+  without `after`/`before` is only its latest 20 messages. The four the producers read with are the API
+  `chatwoot` (`apis.yml`, `chatwoot.json`). The two that write are the API `chatwootcases`
+  (`chatwoot-writes.json`, declared in `realm.ts`), because a method may only call an API that `realm.ts`
+  declares and that isn't named after the realm. It also has `chatwootConversationShow`, which reads one
+  conversation, because Worlds takes no API that only writes. The two writes:
   - `chatwootConversationAssign` puts a conversation in an agent's or a team's queue
     (`assignee_id: 0` unassigns).
-  - `chatwootMessageCreate` adds a message. `private` is required, so a reply to the customer is
-    never sent by default: `true` makes an internal note, `false` delivers it on the
-    conversation's channel, after which it cannot be recalled.
+  - `chatwootMessageCreate` adds a message. `private: true` makes an internal note, `private: false`
+    delivers it to the customer on the conversation's channel, after which it cannot be recalled. Always
+    give it: Chatwoot takes a message without it as a reply. The methods below do.
 
   Each declares `x-embabel-effect`: what it changes, whether it can be undone, and which
-  arguments identify a repeat. `chatwootMessageCreate` is `sensitive`, because unless the message is
-  private the customer receives it, so an agent asks a person before sending one even when its
-  authority lets it act.
+  arguments identify a repeat. `chatwootMessageCreate` says `approval: always`: the owner is asked before
+  every message, a private note included, whoever sends it and whatever they may do otherwise. Assigning
+  doesn't ask. This holds whether the operation is called directly or by a method. Called directly, they are
+  `chatwootcases_chatwootMessageCreate` and `chatwootcases_chatwootConversationAssign`. Unassigning that
+  way is reported as an error although it was done, because Chatwoot answers it with `null`; `unassign()` says it was done.
+
+  **Updating from before 0.5.0:** their names began with `chatwoot_`. A routine that calls an old name fails. An
+  agent's authority that names one no longer covers the operation, and its default applies instead: an agent
+  that was to ask before `chatwoot_chatwootConversationAssign`, or never to call it, may now assign at once if its
+  default is `act`. The methods are verbs of their own, so name all three:
+  `chatwootcases_chatwootConversationAssign`, `chatwootconversation_ChatwootConversation_assign` and
+  `chatwootconversation_ChatwootConversation_unassign`. An agent whose `reach` lists `chatwoot` needs
+  `chatwootcases` too, and `chatwootconversation` for the methods.
 - `types/` — three doors onto a case, `ChatwootDesk` (pinned by status, default `all`),
   `ChatwootCompanyCases` (one company, by domain) and `ChatwootTextSearch` (the cases whose
   threads contain some words); `ChatwootCompanySearch` and `ChatwootEmailSearch` (the desk's
@@ -46,8 +60,8 @@ how the rest of the business finds out what they know.
   `ChatwootCaseCounts`, `ChatwootCaseCountsAtPriority`, `ChatwootCompanies` (cases per company,
   optionally over a window of the day each was opened). All prefixed: view names resolve globally across
   realms.
-- `realm.ts` — says that the classes in `wasm/` are this realm's types, and carries the realm's name,
-  version and description, which must match `realm.yml`. Everything else stays in the folders above.
+- `realm.ts` — says that the classes in `wasm/` are this realm's types, declares the API they write with, and
+  carries the realm's name, version and description, which must match `realm.yml`. Everything else stays in the folders above.
 - `wasm/` — the methods on a conversation, in TypeScript. Worlds builds them to WebAssembly when the
   realm is installed, so no built file is kept here. `wasm/METHODS.md` says what each answers and why.
 - `skills/chatwoot-support/` — tells an agent how to find one case exactly, and which method answers
@@ -62,8 +76,9 @@ how the rest of the business finds out what they know.
   a thread read whole, words found by Chatwoot's search. Exact equality, one command.
 - `tests/verify-writes.sh` — each write verb through the appliance, against a scratch contact and
   conversation it deletes afterwards. A seeded conversation is never touched: Chatwoot cannot
-  backdate, so a note would move its last activity to now. `verify.sh` runs it with
-  `VERIFY_WRITES=1`.
+  backdate, so a note would move its last activity to now. It approves its own note, so sign in as the
+  owner. It stops before writing through the appliance if that writes to another Chatwoot than the one
+  the script is given. `verify.sh` runs it with `VERIFY_WRITES=1`.
 - `stack/` — a disposable Chatwoot in Docker with its first boot automated.
 - `seed/load_book.py` — loads the support part of a product-neutral book.
 
@@ -142,10 +157,10 @@ query is worked on where it is found:
 |---|---|
 | `awaitingReply()` | says whether the customer is waiting on us and since when, with the last words from each side |
 | `accountOpenCases()` | lists the open and pending cases of the same company, and counts them |
-| `assign({agentId?, teamId?})` | puts it in an agent's or a team's queue |
-| `unassign()` | takes it out of the queue |
-| `addNote(text)` | an internal note only agents see |
-| `reply(text)` | a reply delivered to the customer; it cannot be recalled |
+| `assign({agentId})` or `assign({teamId})` | puts it in an agent's or a team's queue, at once |
+| `unassign()` | takes it from its agent, at once; its team stays |
+| `addNote(text)` | an internal note only agents see; asks the owner first |
+| `reply(text)` | a reply delivered to the customer, which cannot be recalled; asks the owner first |
 
 Writing for the team and writing to the customer are separate methods, not a flag, so a reply is
 never sent by accident. Read with `gateway.cypher.query`, bind a row with `state.set`, then call
@@ -154,9 +169,34 @@ then refresh the realm (`realm_refresh`), which builds it again.
 
 The first two only read, and are declared `@Reads()`, so Worlds runs them with writes refused.
 
-**The other four don't work yet.** Worlds refuses them before anything is sent, because this realm doesn't
-declare Chatwoot's API in the form Worlds needs before a method may call it. Until it does, call the write
-operations themselves, `chatwootConversationAssign` and `chatwootMessageCreate`.
+The other four return what became of the command: `{ sent, status, request, note }`, and for a message
+`messageId` too.
+
+| When | `sent` | `status` | |
+|---|---|---|---|
+| it went out now | true | `sent` | every assignment; a message never does |
+| Chatwoot has no such agent | true | `unassigned` | the conversation is now with nobody (before Chatwoot 4.17 an unknown team does this too: it is then in no team) |
+| the owner has been asked | false | `pending` | nothing was sent; `request` is the id in Approvals |
+| they said yes, now or long ago | true | `approved` | it was sent at that moment, once, and not by this call; `messageId` is Chatwoot's |
+| they said no | false | `rejected` | nothing was sent; `note` carries their reason |
+| Chatwoot gave no good answer after the yes | false | `unknown` | it may have been sent: look in Chatwoot |
+
+When Chatwoot refuses an assignment (a team it doesn't know) or gives no good answer to it, the call fails, and
+the error doesn't say which: look in Chatwoot.
+
+A call doesn't wait for the owner: it returns `pending`. To see what they answered, open the request, or
+make the same call again: with the same words on the same conversation it asks nobody and sends nothing, and
+returns where that request stands. Only a request nobody answered in three days, or one that could not be
+sent, is asked afresh. So a method never sends the same words to a conversation twice, even months
+apart: to send them again on purpose, or after a no, change the words. An approved message is sent as it was asked for, even if the conversation has been
+answered or resolved since.
+
+Someone messaging the owner's assistant, or an agent with no authority to act, has any of the four held for
+the owner first, and then sees that request (`requested`, `status`) instead. There `approved` means the call was
+made when the owner said yes, not now: such an agent that assigns a conversation to someone it was assigned to
+before gets the earlier `approved` back, and nothing is assigned. For a message the owner is then
+asked twice: to make the call, and to send the message, which they see in full. The first request then
+reads as unknown, because the call it allowed ended with the message still waiting; the second says what happened.
 
 ## Setup
 
@@ -166,8 +206,9 @@ operations themselves, `chatwootConversationAssign` and `chatwootMessageCreate`.
    `stack/` brings one up and mints the token.
 3. `CHATWOOT_API_TOKEN` in the appliance's environment (`secrets.env` beside the compose file
    on the Docker appliance).
-4. The server URL in `apis/chatwoot.json` is the one install-specific fact, and it holds two
-   things: where Chatwoot is **as the appliance reaches it**, and the **account id**.
+4. The server URL is the one install-specific fact, and it holds two things: where Chatwoot is **as the
+   appliance reaches it**, and the **account id**. It is in `apis/chatwoot.json` and in
+   `apis/chatwoot-writes.json`: change both, or the realm writes to another Chatwoot than it reads.
 5. Install by reference from the appliance's realms mount, then `realm_refresh` after edits.
 
 ## The custom attributes this realm reads

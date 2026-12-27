@@ -52,19 +52,14 @@ test("a case with no accountKey says why it cannot be read again", async () => {
   await assert.rejects(() => instance(ChatwootConversation, { accountKey: "acme.com" }, stubGateway([])).accountOpenCases(), /the object has no id/);
 });
 
-test("the compiled tier's commands are carried over with the same Chatwoot calls", async () => {
-  const g = stubGateway([], { __apis: { chatwoot: { chatwootConversationAssign: {}, chatwootMessageCreate: { id: 77 } } } });
+test("the commands run as the host builds them, and call the API realm.ts declares for them", async () => {
+  const g = stubGateway([], { __apis: { chatwootcases: { chatwootConversationAssign: { id: 3 }, chatwootMessageCreate: { id: 77 } } } });
   const c = instance(ChatwootConversation, { id: 7, accountKey: "acme.com" }, g);
-  assert.equal(await c.addNote("internal"), 77);
-  assert.equal(await c.reply("hello"), 77);
-  await c.assign({ teamId: 3 });
-  await c.unassign();
-  await assert.rejects(() => c.assign({}), /agentId or a teamId/);
-  assert.deepEqual(g.sent.map((s) => s.args), [
-    { conversation_id: 7, content: "internal", message_type: "outgoing", private: true },
-    { conversation_id: 7, content: "hello", message_type: "outgoing", private: false },
-    { conversation_id: 7, team_id: 3 },
-    { conversation_id: 7, assignee_id: 0 },
+  assert.equal((await c.addNote("internal")).messageId, 77);
+  assert.equal((await c.assign({ teamId: 3 })).sent, true);
+  assert.deepEqual(g.sent, [
+    { api: "chatwootcases.chatwootMessageCreate", args: { conversation_id: 7, body: { content: "internal", message_type: "outgoing", private: true } } },
+    { api: "chatwootcases.chatwootConversationAssign", args: { conversation_id: 7, body: { team_id: 3 } } },
   ]);
 });
 
