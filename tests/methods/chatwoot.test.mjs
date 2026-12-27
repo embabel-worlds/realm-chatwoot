@@ -93,7 +93,10 @@ test("a wait that began a moment ahead of this clock is no hours, not minus one"
 test("no answer from a read that failed, was cut short, or did not find the case", async () => {
   const ask = (answer) => instance(ChatwootConversation, { id: 7, accountKey: "acme.com" }, stubGateway([["MATCH", answer]]));
   const some = [row({ id: 7, messageId: 1, messageType: 0 })];
-  for (const warning of ["PRODUCER_ERROR: Chatwoot answered 500", "PARTIAL_RESULT: 40 pages were read"]) {
+  for (const warning of [
+    "PRODUCER_ERROR: Chatwoot answered 500", "PARTIAL_RESULT: 40 pages were read", "COMPUTE_FAILED: sentOn on 1 record",
+    "UNLINKED_CHILDREN: 1 record has no id", "FILTER_REJECTED: status",
+  ]) {
     await assert.rejects(() => ask({ rows: some, warnings: [warning] }).awaitingReply(), /could not be read in full/);
     await assert.rejects(() => ask({ rows: some, warnings: [warning] }).accountOpenCases(), /could not be read in full/);
   }
