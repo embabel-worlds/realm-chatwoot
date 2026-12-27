@@ -39,6 +39,10 @@ CONV=$(cw POST /conversations "{\"inbox_id\":$INBOX,\"contact_id\":$CONTACT,\"so
 trap 'cw DELETE /contacts/$CONTACT >/dev/null' EXIT
 echo "== writes against scratch conversation $CONV (contact $CONTACT), tagged $TAG =="
 
+# The appliance has its own URL to write to. If that is another Chatwoot, this number is someone else's conversation there.
+SEEN=$(verb chatwootConversationShow "{\"conversation_id\":$CONV}" "$@" | field "d['result']['meta']['sender']['name']" 2>/dev/null) || SEEN=
+[ "$SEEN" = "$TAG" ] || { echo "  FAIL the appliance doesn't find the scratch conversation: check the sign-in, and that the URL in apis/chatwoot-writes.json is this Chatwoot's"; exit 1; }
+
 echo "-- chatwootConversationAssign: into an agent's queue, then out again"
 verb chatwootConversationAssign "{\"conversation_id\":$CONV,\"assignee_id\":$AGENT}" "$@" >/dev/null
 ASSIGNED=$(cw GET /conversations/$CONV | field "(d['meta'].get('assignee') or {}).get('id')")

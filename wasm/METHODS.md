@@ -38,7 +38,8 @@ operations. `neighbors()` only reads, and says so.
   nobody answered in three days, it asks again.
 - `assign` and `unassign` don't ask. `assign` takes an agent or a team, not both: given both, Chatwoot
   keeps only the agent. An agent id Chatwoot doesn't know leaves the conversation with nobody, and
-  the answer then has `status: "unassigned"`. A team id it doesn't know changes nothing, and the call fails.
+  the answer then has `status: "unassigned"`. A team id it doesn't know changes nothing, and the call fails;
+  before Chatwoot 4.17 it leaves the conversation in no team, which is `unassigned` too.
 - Assigning a team also takes the conversation from an agent who isn't in that team, and a team that assigns
   automatically may give it to one of its own. Assigning an agent leaves the team as it was.
 

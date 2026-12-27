@@ -41,6 +41,9 @@ exactly, or no cases for the exact domain, is the answer.
 | give it to an agent or a team | `await c.assign({ agentId })` or `await c.assign({ teamId })` | no |
 | take it from its agent | `await c.unassign()` | no |
 
+`agentId` and `teamId` are Chatwoot's numbers, and nothing here finds one from a name: ask for it, never guess.
+A wrong `agentId` takes the case from whoever has it, and the answer says `status: "unassigned"`.
+
 Read `sent` in the answer. `sent: false` with `status: "pending"` means the owner has been asked and
 **nothing has gone out**: say it is waiting for their approval, never that it was sent. Don't rephrase it
 and call again: that asks a second time, and both could be sent. The same call with the same words is safe: it says

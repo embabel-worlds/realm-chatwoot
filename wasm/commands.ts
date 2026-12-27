@@ -25,12 +25,13 @@ export interface Outcome {
   /**
    * `sent` when it went out now. Otherwise where the owner's answer stands: `pending`, `approved` (it was
    * sent when they approved it, and not again now), `rejected`, or `unknown` (sent, and no
-   * answer came back, so look in Chatwoot). `unassigned`: the agent asked for is not one, and nobody has it now.
+   * answer came back, so look in Chatwoot). `unassigned`: Chatwoot has no such agent or team, and took the
+   * conversation from the one it had.
    */
   status: string;
   /** The request in Approvals, when the owner was asked. */
   request: string | null;
-  /** Where the request stands, in the host's words, or why nobody has the conversation. */
+  /** Where the request stands, in the host's words, or what `unassigned` did. */
   note: string | null;
 }
 
@@ -103,12 +104,12 @@ export class ChatwootConversationCommands extends Entity {
     if (agentId !== undefined && teamId !== undefined) throw new Error("assign takes an agentId or a teamId, not both: Chatwoot would keep only the agent");
     if (agentId === undefined && teamId === undefined) throw new Error("assign needs an agentId or a teamId");
     if (!((agentId ?? teamId)! > 0)) throw new Error("not a Chatwoot agent or team id; to take the conversation from its agent, call unassign");
-    if (teamId !== undefined) return outcome(await assignment(this.gateway, this.id, { team_id: teamId }));
-    const answer = await assignment(this.gateway, this.id, { assignee_id: agentId! });
+    const answer = await assignment(this.gateway, this.id, teamId !== undefined ? { team_id: teamId } : { assignee_id: agentId! });
     const done = outcome(answer);
-    // Chatwoot answers an id it has no agent for by assigning nobody, with no error. Returned and not thrown: it was sent.
-    if (done.status !== "sent" || Number(answer?.id) === agentId) return done;
-    return { ...done, status: "unassigned", note: `Chatwoot has no agent ${agentId}, so the conversation is now assigned to nobody` };
+    // Chatwoot answers an id it has no agent for by assigning nobody, with no error; before 4.17, a team's too. Returned and not thrown: it was sent.
+    if (done.status !== "sent" || Number(answer?.id) === (agentId ?? teamId)) return done;
+    const note = teamId !== undefined ? `Chatwoot has no team ${teamId}, so the conversation is now in no team` : `Chatwoot has no agent ${agentId}, so the conversation is now assigned to nobody`;
+    return { ...done, status: "unassigned", note };
   }
 
   /** Take the conversation from the agent it is assigned to; its team stays. It is done at once, without asking the owner. */

@@ -24,7 +24,8 @@ how the rest of the business finds out what they know.
   without `after`/`before` is only its latest 20 messages. The four the producers read with are the API
   `chatwoot` (`apis.yml`, `chatwoot.json`). The two that write are the API `chatwootcases`
   (`chatwoot-writes.json`, declared in `realm.ts`), because a method may only call an API that `realm.ts`
-  declares and that isn't named after the realm:
+  declares and that isn't named after the realm. It also has `chatwootConversationShow`, which reads one
+  conversation, because Worlds takes no API that only writes. The two writes:
   - `chatwootConversationAssign` puts a conversation in an agent's or a team's queue
     (`assignee_id: 0` unassigns).
   - `chatwootMessageCreate` adds a message. `private: true` makes an internal note, `private: false`
@@ -76,8 +77,8 @@ how the rest of the business finds out what they know.
 - `tests/verify-writes.sh` — each write verb through the appliance, against a scratch contact and
   conversation it deletes afterwards. A seeded conversation is never touched: Chatwoot cannot
   backdate, so a note would move its last activity to now. It approves its own note, so sign in as the
-  owner. `verify.sh` runs it with
-  `VERIFY_WRITES=1`.
+  owner. It stops before writing through the appliance if that writes to another Chatwoot than the one
+  the script is given. `verify.sh` runs it with `VERIFY_WRITES=1`.
 - `stack/` — a disposable Chatwoot in Docker with its first boot automated.
 - `seed/load_book.py` — loads the support part of a product-neutral book.
 
@@ -174,7 +175,7 @@ The other four return what became of the command: `{ sent, status, request, note
 | When | `sent` | `status` | |
 |---|---|---|---|
 | it went out now | true | `sent` | every assignment; a message never does |
-| Chatwoot has no such agent | true | `unassigned` | the conversation is now with nobody |
+| Chatwoot has no such agent | true | `unassigned` | the conversation is now with nobody (before Chatwoot 4.17 an unknown team does this too: it is then in no team) |
 | the owner has been asked | false | `pending` | nothing was sent; `request` is the id in Approvals |
 | they said yes, now or long ago | true | `approved` | it was sent at that moment, once, and not by this call; `messageId` is Chatwoot's |
 | they said no | false | `rejected` | nothing was sent; `note` carries their reason |

@@ -41,6 +41,11 @@ describe("ChatwootConversation", () => {
     expect(await c.assign({ agentId: 99 })).toMatchObject({ sent: true, status: "unassigned", note: expect.stringMatching(/no agent 99/) });
   });
 
+  it("says when a Chatwoot before 4.17 had no such team and left the conversation in none", async () => {
+    const c = conversation({ chatwootConversationAssign: vi.fn(async () => null) });
+    expect(await c.assign({ teamId: 99 })).toMatchObject({ sent: true, status: "unassigned", note: expect.stringMatching(/no team 99/) });
+  });
+
   it("doesn't say Chatwoot lacks the agent when the assignment was held and never reached it", async () => {
     const c = conversation({ chatwootConversationAssign: vi.fn(async () => held("pending")) });
     expect(await c.assign({ agentId: 1 })).toEqual({ sent: false, status: "pending", request: "req_1", note: "it is pending" });
