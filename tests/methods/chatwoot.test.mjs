@@ -49,6 +49,7 @@ test("the account's open caseload: open first, this case marked, escalations cou
 
 test("a case with no accountKey says why it cannot be read again", async () => {
   await assert.rejects(() => instance(ChatwootConversation, { id: 7 }, stubGateway([])).awaitingReply(), /has no accountKey/);
+  await assert.rejects(() => instance(ChatwootConversation, { accountKey: "acme.com" }, stubGateway([])).accountOpenCases(), /the object has no id/);
 });
 
 test("the compiled tier's commands are carried over with the same Chatwoot calls", async () => {
@@ -76,6 +77,11 @@ test("an id is a string in the graph: it is sent as a number, and still marks th
   assert.equal((await c.awaitingReply()).lastCustomerMessage, null);
   assert.equal(g.sent[0].params.id, 7);
   assert.equal((await c.accountOpenCases()).cases[0].thisCase, true);
+});
+
+test("hoursWaiting counts the whole hours since waitingSince", async () => {
+  const g = stubGateway([["HAS_MESSAGE", { rows: [row({ waitingSince: Math.floor(Date.now() / 1000) - 2 * 3600 - 60, messageId: null })] }]]);
+  assert.equal((await instance(ChatwootConversation, { id: 7, accountKey: "acme.com" }, g).awaitingReply()).hoursWaiting, 2);
 });
 
 test("a wait that began a moment ahead of this clock is no hours, not minus one", async () => {
