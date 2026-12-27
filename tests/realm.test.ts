@@ -39,6 +39,12 @@ describe("realm.ts", () => {
     expect(metadata).toEqual(parse(realmYaml));
   });
 
+  it("puts each class on a type types/chatwoot.yml declares", () => {
+    const declared = parse(types).map((type: Json) => type.name);
+    expect(Object.keys(handlers)).toEqual(["ChatwootConversation"]);
+    expect(declared).toEqual(expect.arrayContaining(Object.keys(handlers)));
+  });
+
   it("declares the writes under a name that is not the realm's own, which its methods could not call", () => {
     expect(realm.apis).toEqual({
       chatwootcases: {

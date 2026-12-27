@@ -30,6 +30,7 @@ describe("ChatwootConversation", () => {
     const chatwootConversationAssign = vi.fn(async () => null);
     const c = conversation({ chatwootConversationAssign });
     await expect(c.assign({})).rejects.toThrow(/agentId or a teamId/);
+    await expect(c.assign(undefined as never)).rejects.toThrow(/agentId or a teamId/);
     await expect(c.assign({ agentId: 1, teamId: 3 })).rejects.toThrow(/not both/);
     await expect(c.assign({ agentId: 0 })).rejects.toThrow(/call unassign/);
     expect(chatwootConversationAssign).not.toHaveBeenCalled();
@@ -38,6 +39,11 @@ describe("ChatwootConversation", () => {
   it("says when Chatwoot had no such agent and left the conversation with nobody", async () => {
     const c = conversation({ chatwootConversationAssign: vi.fn(async () => null) });
     expect(await c.assign({ agentId: 99 })).toMatchObject({ sent: true, status: "unassigned", note: expect.stringMatching(/no agent 99/) });
+  });
+
+  it("doesn't say Chatwoot lacks the agent when the assignment was held and never reached it", async () => {
+    const c = conversation({ chatwootConversationAssign: vi.fn(async () => held("pending")) });
+    expect(await c.assign({ agentId: 1 })).toEqual({ sent: false, status: "pending", request: "req_1", note: "it is pending" });
   });
 
   it("keeps a note internal, and only reply reaches the customer", async () => {
@@ -56,6 +62,7 @@ describe("ChatwootConversation", () => {
       held("pending"),
       held("approved", { result: '{"id":88,"content":"hello","sender":{"id":5}}' }),
       held("approved", { result: '{"id":88,"content":"a long one, cut sh' }),
+      held("approved", { result: '{"content":"{\\"id\\":5}","id":88}' }),
       held("approved", { result: null }),
       held("rejected"),
       held("unknown"),
@@ -65,6 +72,7 @@ describe("ChatwootConversation", () => {
     expect(await c.reply("hello")).toEqual({ sent: false, status: "pending", request: "req_1", note: "it is pending", messageId: null });
     expect(await said()).toEqual([true, "approved", 88]);
     expect(await said()).toEqual([true, "approved", 88]);
+    expect(await said()).toEqual([true, "approved", null]);
     expect(await said()).toEqual([true, "approved", null]);
     expect(await said()).toEqual([false, "rejected", null]);
     expect(await said()).toEqual([false, "unknown", null]);

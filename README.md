@@ -35,8 +35,16 @@ how the rest of the business finds out what they know.
   arguments identify a repeat. `chatwootMessageCreate` says `approval: always`: the owner is asked before
   every message, a private note included, whoever sends it and whatever they may do otherwise. Assigning
   doesn't ask. This holds whether the operation is called directly or by a method. Called directly, they are
-  `chatwootcases_chatwootMessageCreate` and `chatwootcases_chatwootConversationAssign`; before 0.5.0 their
-  names began with `chatwoot_`, so a routine or a rule that uses the old name has to be changed.
+  `chatwootcases_chatwootMessageCreate` and `chatwootcases_chatwootConversationAssign`. Unassigning that
+  way is reported as an error although it was done, because Chatwoot answers it with `null`; `unassign()` says it was done.
+
+  **Updating from before 0.5.0:** their names began with `chatwoot_`. A routine that calls an old name fails. An
+  agent's authority that names one no longer covers the operation, and its default applies instead: an agent
+  that was to ask before `chatwoot_chatwootConversationAssign`, or never to call it, may now assign at once if its
+  default is `act`. The methods are verbs of their own, so name all three:
+  `chatwootcases_chatwootConversationAssign`, `chatwootconversation_ChatwootConversation_assign` and
+  `chatwootconversation_ChatwootConversation_unassign`. An agent whose `reach` lists `chatwoot` needs
+  `chatwootcases` too, and `chatwootconversation` for the methods.
 - `types/` — three doors onto a case, `ChatwootDesk` (pinned by status, default `all`),
   `ChatwootCompanyCases` (one company, by domain) and `ChatwootTextSearch` (the cases whose
   threads contain some words); `ChatwootCompanySearch` and `ChatwootEmailSearch` (the desk's
@@ -168,18 +176,24 @@ The other four return what became of the command: `{ sent, status, request, note
 | it went out now | true | `sent` | every assignment; a message never does |
 | Chatwoot has no such agent | true | `unassigned` | the conversation is now with nobody |
 | the owner has been asked | false | `pending` | nothing was sent; `request` is the id in Approvals |
-| they said yes | true | `approved` | it was sent at that moment, once; `messageId` is Chatwoot's |
+| they said yes, now or long ago | true | `approved` | it was sent at that moment, once, and not by this call; `messageId` is Chatwoot's |
 | they said no | false | `rejected` | nothing was sent; `note` carries their reason |
 | Chatwoot gave no good answer after the yes | false | `unknown` | it may have been sent: look in Chatwoot |
 
+When Chatwoot refuses an assignment (a team it doesn't know) or gives no good answer to it, the call fails, and
+the error doesn't say which: look in Chatwoot.
+
 A call doesn't wait for the owner: it returns `pending`. To see what they answered, open the request, or
 make the same call again: with the same words on the same conversation it asks nobody and sends nothing, and
-returns where that request stands. So a method never sends the same words to a conversation twice; after a
-no, change the words. An approved message is sent as it was asked for, even if the conversation has been
+returns where that request stands. Only a request nobody answered in three days, or one that could not be
+sent, is asked afresh. So a method never sends the same words to a conversation twice, even months
+apart: to send them again on purpose, or after a no, change the words. An approved message is sent as it was asked for, even if the conversation has been
 answered or resolved since.
 
 Someone messaging the owner's assistant, or an agent with no authority to act, has any of the four held for
-the owner first, and then sees that request (`requested`, `status`) instead. For a message the owner is then
+the owner first, and then sees that request (`requested`, `status`) instead. There `approved` means the call was
+made when the owner said yes, not now: such an agent that assigns a conversation to someone it was assigned to
+before gets the earlier `approved` back, and nothing is assigned. For a message the owner is then
 asked twice: to make the call, and to send the message, which they see in full. The first request then
 reads as unknown, because the call it allowed ended with the message still waiting; the second says what happened.
 

@@ -44,7 +44,11 @@ exactly, or no cases for the exact domain, is the answer.
 Read `sent` in the answer. `sent: false` with `status: "pending"` means the owner has been asked and
 **nothing has gone out**: say it is waiting for their approval, never that it was sent. Don't rephrase it
 and call again: that asks a second time, and both could be sent. The same call with the same words is safe: it says
-`approved` (sent, once), `rejected` (not sent; `note` says why) or `unknown` (look in Chatwoot).
-An answer with `requested` instead of `sent` means the call itself waits for the owner; nothing was sent.
+`approved` (sent once, when they approved it, which may be long ago; this call sent nothing), `rejected` (not sent;
+`note` says why) or `unknown` (look in Chatwoot). To send the same words again on purpose, change them a little.
+
+An answer with `requested` instead of `sent` means the call itself is held for the owner, assigning included,
+and this call did nothing. `pending`: it waits. `approved`: it was done when they approved it, not now, so if you
+wanted it done again, say it wasn't. `unknown`, for a note or a reply: the message may still wait for the owner.
 
 One script: find, then call. Caseload-wide questions (busiest companies, totals) are the realm's views.

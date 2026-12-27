@@ -24,7 +24,7 @@ export interface Outcome {
   sent: boolean;
   /**
    * `sent` when it went out now. Otherwise where the owner's answer stands: `pending`, `approved` (it was
-   * sent when they approved it, and not again now), `rejected`, `expired`, `failed`, or `unknown` (sent, and no
+   * sent when they approved it, and not again now), `rejected`, or `unknown` (sent, and no
    * answer came back, so look in Chatwoot). `unassigned`: the agent asked for is not one, and nobody has it now.
    */
   status: string;
@@ -116,12 +116,12 @@ export class ChatwootConversationCommands extends Entity {
     return outcome(await assignment(this.gateway, this.id, { assignee_id: 0 }));
   }
 
-  /** Add an internal note to the conversation, which only agents see. The owner is asked every time: until they approve, nothing is sent and the answer is `sent: false`, `status: "pending"`. Calling again with the same words asks nobody twice and says where that request stands. */
+  /** Add an internal note to the conversation, which only agents see. The owner is asked every time: until they approve, nothing is sent and the answer is `sent: false`, `status: "pending"`. Calling again with the same words sends nothing and says where that request stands: `approved` means it was sent when they approved it, even long ago. */
   async addNote(text: string): Promise<MessageOutcome> {
     return post(this.gateway, this.id, text, true);
   }
 
-  /** Reply to the customer, on the conversation's channel; once delivered it cannot be recalled. The owner is asked every time: until they approve, nothing is sent and the answer is `sent: false`, `status: "pending"`. Calling again with the same words asks nobody twice and says where that request stands. */
+  /** Reply to the customer, on the conversation's channel; once delivered it cannot be recalled. The owner is asked every time: until they approve, nothing is sent and the answer is `sent: false`, `status: "pending"`. Calling again with the same words sends nothing and says where that request stands: `approved` means it was sent when they approved it, even long ago. */
   async reply(text: string): Promise<MessageOutcome> {
     return post(this.gateway, this.id, text, false);
   }
