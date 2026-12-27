@@ -34,6 +34,11 @@ cw() { curl -s "$API$1" -H "api_access_token: $CHATWOOT_API_TOKEN"; }
 kg() { curl -s -K "$AUTHCFG" -X POST "$APPLIANCE/api/v1/admin/kg/execute" -H 'Content-Type: application/json' \
          -d "$(python3 -c 'import json,sys; print(json.dumps({"cypher": sys.argv[1]}))' "$1")"; }
 view() { curl -s -K "$AUTHCFG" -X POST "$APPLIANCE/api/v1/views/$1/invoke" -H 'Content-Type: application/json' -d "{\"args\":$2}"; }
+# Whether an answer is the whole truth is the ENGINE's to say, and it says it beside the rows. Every
+# figure here goes through the battery library (tests/lib, pinned from realm-spec): n, rows and
+# whole print REFUSED or PARTIAL <figure>: <the engine's reason> in place of a figure that is not
+# the whole truth, which no check expects.
+. "$(dirname "$0")/lib/short.sh"
 
 echo "== L0: ground truth, from Chatwoot directly =="
 count() { cw "/conversations?status=$1&assignee_type=all" | py 'import json,sys; print(json.load(sys.stdin)["data"]["meta"]["all_count"])'; }
@@ -57,23 +62,43 @@ TOP=${TRUTH% *}; HIGH=${TRUTH#* }
 echo "  all=$ALL open=$OPEN resolved=$RESOLVED  busiest(account:open)=$TOP  open-high-or-urgent=$HIGH"
 
 echo "== L1: the traversal, by the VOCABULARY's label, reconciles =="
-N=$(kg "MATCH (d:ChatwootDesk {status:'all'})-[:HAS_CASE]->(c:SupportCase) RETURN count(c) AS n" | py 'import json,sys; print(json.load(sys.stdin)["rows"][0]["n"])')
+N=$(n "$(kg "MATCH (d:ChatwootDesk {status:'all'})-[:HAS_CASE]->(c:SupportCase) RETURN count(c) AS n")")
 check "cases, asked for as SupportCase" "$ALL" "$N"
-N=$(kg "MATCH (d:ChatwootDesk {status:'open'})-[:HAS_CASE]->(c:SupportCase) RETURN count(c) AS n" | py 'import json,sys; print(json.load(sys.stdin)["rows"][0]["n"])')
+N=$(n "$(kg "MATCH (d:ChatwootDesk {status:'open'})-[:HAS_CASE]->(c:SupportCase) RETURN count(c) AS n")")
 check "open cases (status pushed to Chatwoot)" "$OPEN" "$N"
-N=$(kg "MATCH (d:ChatwootDesk {status:'all'})-[:HAS_CASE]->(c:ChatwootConversation) RETURN count(c) AS n" | py 'import json,sys; print(json.load(sys.stdin)["rows"][0]["n"])')
+N=$(n "$(kg "MATCH (d:ChatwootDesk {status:'all'})-[:HAS_CASE]->(c:ChatwootConversation) RETURN count(c) AS n")")
 check "the same cases, asked for as ChatwootConversation" "$ALL" "$N"
 
 echo "== L2: the views reconcile =="
 V=$(view ChatwootCaseCounts '{}')
-check "view: open"     "$OPEN"     "$(printf "%s\n" "$V" | py 'import json,sys; print({r["status"]: r["cases"] for r in json.load(sys.stdin)["data"]}.get("open", 0))')"
-check "view: resolved" "$RESOLVED" "$(printf "%s\n" "$V" | py 'import json,sys; print({r["status"]: r["cases"] for r in json.load(sys.stdin)["data"]}.get("resolved", 0))')"
+check "view: open"     "$OPEN"     "$(whole "$V" 'import json,sys; print({r["status"]: r["cases"] for r in d["data"]}.get("open", 0))')"
+check "view: resolved" "$RESOLVED" "$(whole "$V" 'import json,sys; print({r["status"]: r["cases"] for r in d["data"]}.get("resolved", 0))')"
+# The counts are Chatwoot's own: at most four count calls whatever the size of the desk, and no case read.
+# Fewer when a count an earlier read asked is still held for the door's cache time.
+check "view: the counts cost at most four calls" "yes" "$(printf '%s' "$V" | python3 -c 'import json,sys; n = (json.load(sys.stdin).get("metrics") or {}).get("externalCalls"); print("yes" if isinstance(n, int) and n <= 4 else n)')"
+# Pending is Chatwoot's pending AND snoozed, counted by Chatwoot as both.
+PENDING=$(( $(count pending) + $(count snoozed) ))
+check "view: pending (snoozed included)" "$PENDING" "$(whole "$V" 'import json,sys; print({r["status"]: r["cases"] for r in d["data"]}.get("pending", 0))')"
+# Filtered to one status (`where`), the view asks Chatwoot for that status's count alone.
+view_where() { curl -s -K "$AUTHCFG" -X POST "$APPLIANCE/api/v1/views/$1/invoke" -H 'Content-Type: application/json' -d "{\"args\":$2,\"where\":$3}"; }
+calls_at_most() { printf '%s' "$1" | python3 -c "import json,sys; n = (json.load(sys.stdin).get('metrics') or {}).get('externalCalls'); print('yes' if isinstance(n, int) and n <= $2 else n)"; }
+W=$(view_where ChatwootCaseCounts '{}' '[{"column": "status", "op": "=", "value": "open"}]')
+check "view where status = open: Chatwoot's open count" "$OPEN" "$(whole "$W" 'import json,sys; print(sum(r["cases"] for r in d["data"]))')"
+check "  ...in at most one call" "yes" "$(calls_at_most "$W" 1)"
+W=$(view_where ChatwootCaseCounts '{}' '[{"column": "status", "op": "=", "value": "pending"}]')
+check "view where status = pending: pending and snoozed" "$PENDING" "$(whole "$W" 'import json,sys; print(sum(r["cases"] for r in d["data"]))')"
+URGENT_OPEN=$(curl -s -X POST "$API/conversations/filter" -H "api_access_token: $CHATWOOT_API_TOKEN" -H 'Content-Type: application/json' -d '{"payload":[{"attribute_key":"status","filter_operator":"equal_to","values":["open"],"query_operator":"AND"},{"attribute_key":"priority","filter_operator":"equal_to","values":["urgent"]}]}' | py 'import json,sys; print(json.load(sys.stdin)["meta"]["all_count"])')
+V=$(view ChatwootCaseCountsAtPriority '{"priority": "urgent"}')
+check "view: open and urgent" "$URGENT_OPEN" "$(whole "$V" 'import json,sys; print({r["status"]: r["cases"] for r in d["data"]}.get("open", 0))')"
+W=$(view_where ChatwootCaseCountsAtPriority '{"priority": "urgent"}' '[{"column": "status", "op": "=", "value": "open"}]')
+check "view where status = open, at urgent: Chatwoot's count" "$URGENT_OPEN" "$(whole "$W" 'import json,sys; print(sum(r["cases"] for r in d["data"]))')"
+check "  ...in at most one call" "yes" "$(calls_at_most "$W" 1)"
 V=$(view ChatwootOpenCases '{"limit": 100000}')
-check "view: open case rows" "$OPEN" "$(printf "%s\n" "$V" | py 'import json,sys; print(len(json.load(sys.stdin)["data"]))')"
-check "view: open high-or-urgent" "$HIGH" "$(printf "%s\n" "$V" | py 'import json,sys; print(sum(r["priority"] in ("urgent","high") for r in json.load(sys.stdin)["data"]))')"
+check "view: open case rows" "$OPEN" "$(rows "$V")"
+check "view: open high-or-urgent" "$HIGH" "$(whole "$V" 'import json,sys; print(sum(r["priority"] in ("urgent","high") for r in d["data"]))')"
 V=$(view ChatwootOpenCasesByAccount '{"limit": 100000}')
-check "view: busiest account" "$TOP" "$(printf "%s\n" "$V" | py 'import json,sys; r=json.load(sys.stdin)["data"][0]; print("%s:%d" % (r["account"], r["openCases"]))')"
-check "view: open cases summed over accounts" "$OPEN" "$(printf "%s\n" "$V" | py 'import json,sys; print(sum(r["openCases"] for r in json.load(sys.stdin)["data"]))')"
+check "view: busiest account" "$TOP" "$(whole "$V" 'import json,sys; r=d["data"][0]; print("%s:%d" % (r["account"], r["openCases"]))')"
+check "view: open cases summed over accounts" "$OPEN" "$(whole "$V" 'import json,sys; print(sum(r["openCases"] for r in d["data"]))')"
 
 echo "== L3: one company costs that company, not the desk =="
 # The busiest open company is the hardest single-company case the desk has. Its ground truth comes
@@ -98,12 +123,15 @@ echo "  $ACCT: all=$ACCT_ALL open=$ACCT_OPEN (at most $ACCT_PAGES calls for one 
 # cost <json> -> "rows-or-n apiCalls deskCalls fetchedRecords". apiCalls is what THIS run asked the
 # source, so a warm cache reads 0; fetchedRecords counts cache-served records too, so it is the
 # figure that says how much of the desk a question touched whatever the cache holds.
-cost() { py 'import json,sys
+# A figure the engine marks short or refused is no figure: its first field is then the single word
+# PARTIAL or REFUSED, which no check expects, and the engine's reason goes to stderr beside it.
+cost() { python3 -c "$SHORT_PY
 r = json.load(sys.stdin)
-if r.get("reason"): print("REFUSED", r.get("reason"), r.get("error"), file=sys.stderr)
-rows = r.get("rows") or []
-n = rows[0].get("n") if rows and "n" in rows[0] else len(rows)
-print(n, r.get("apiCalls", 0), sum(1 for c in r.get("apiCallLog", []) if c.startswith("chatwootConversationsByStatus")), r.get("fetchedRecords") or 0)'; }
+rows = r.get('rows') or []
+n = rows[0].get('n') if rows and 'n' in rows[0] else len(rows)
+s = short(r, n)
+if s: print('  ' + s, file=sys.stderr); n = s.split()[0].rstrip(':')
+print(n, r.get('apiCalls', 0), sum(1 for c in r.get('apiCallLog', []) if c.startswith('chatwootConversationsByStatus')), r.get('fetchedRecords') or 0)"; }
 set -- $(kg "MATCH (c:SupportCase) WHERE c.accountKey = '$ACCT' RETURN count(c) AS n" | cost)
 check "one company's cases, by a bare accountKey pin" "$ACCT_ALL" "$1"
 check "  ...read without touching the desk door" "0" "$3"
@@ -114,14 +142,26 @@ set -- $(kg "MATCH (c:SupportCase) WHERE c.accountKey = '$ACCT' AND c.status = '
 check "one company's OPEN cases (status pushed into the filter)" "$ACCT_OPEN" "$1"
 check "  ...read without touching the desk door" "0" "$3"
 V=$(view ChatwootCasesForCompany "{\"account\": \"$ACCT\"}")
-check "view: ChatwootCasesForCompany rows" "$ACCT_ALL" "$(printf "%s\n" "$V" | py 'import json,sys; print(len(json.load(sys.stdin)["data"]))')"
+check "view: ChatwootCasesForCompany rows" "$ACCT_ALL" "$(rows "$V")"
 V=$(view ChatwootCasesForCompany "{\"account\": \"$ACCT\", \"status\": \"open\"}")
-check "view: ChatwootCasesForCompany open rows" "$ACCT_OPEN" "$(printf "%s\n" "$V" | py 'import json,sys; print(len(json.load(sys.stdin)["data"]))')"
+check "view: ChatwootCasesForCompany open rows" "$ACCT_OPEN" "$(rows "$V")"
+# The same company from its NAME, in one view: the name its contacts give, exactly, resolves to this
+# domain alone (ChatwootFindCompany says so), and the view's cases are Chatwoot's for that domain.
+NAME=$(view ChatwootCasesForCompany "{\"account\": \"$ACCT\"}" | python3 -c "import json,sys; d=json.load(sys.stdin); print(next((r['company'] for r in d.get('data') or [] if r.get('company')), ''))")
+EXACT=$(view ChatwootFindCompany "{\"name\": \"$NAME\", \"limit\": 50}" | python3 -c "import json,sys; d=json.load(sys.stdin); print(','.join(sorted({r['account'] for r in d.get('data') or [] if r.get('exactName') and r.get('company') == sys.argv[1]})))" "$NAME")
+check "the name '$NAME' is this domain's alone" "$ACCT" "$EXACT"
+V=$(view ChatwootCompanyCases "{\"company\": \"$NAME\"}")
+check "view: ChatwootCompanyCases rows, from the name" "$ACCT_ALL" "$(rows "$V")"
+V=$(view ChatwootCompanyCases "{\"company\": \"$NAME\", \"status\": \"open\"}")
+check "view: ChatwootCompanyCases open rows, from the name" "$ACCT_OPEN" "$(rows "$V")"
+LIKE="$NAME Zzyzx"
+V=$(view ChatwootCompanyCases "{\"company\": \"$LIKE\"}")
+check "view: ChatwootCompanyCases, a name nobody has: one row, 0 cases, and it says so" "1 0 None True" "$(whole "$V" 'import json,sys; r=d["data"][0]; print(len(d["data"]), r["cases"], r["company"], "NO COMPANY NAMED" in r["note"])')"
 
 echo "== L4: a thread is read whole =="
 # Chatwoot answers a bare messages call with the latest 20 only; the realm asks for the range.
 THREAD=$(cw "/conversations/$ACCT_CASE/messages?after=0&before=2147483648" | py 'import json,sys; print(len(json.load(sys.stdin)["payload"]))')
-N=$(kg "MATCH (c:SupportCase) WHERE c.accountKey = '$ACCT' AND c.id = $ACCT_CASE MATCH (c)-[:HAS_MESSAGE]->(m:SupportMessage) RETURN count(m) AS n" | py 'import json,sys; print(json.load(sys.stdin)["rows"][0]["n"])')
+N=$(n "$(kg "MATCH (c:SupportCase) WHERE c.accountKey = '$ACCT' AND c.id = $ACCT_CASE MATCH (c)-[:HAS_MESSAGE]->(m:SupportMessage) RETURN count(m) AS n")")
 check "messages on case $ACCT_CASE" "$THREAD" "$N"
 
 echo "== L5: words in threads are found by Chatwoot's search, not by reading every thread =="
@@ -151,10 +191,105 @@ check "cases whose threads say it, by the text door" "$TEXT_CASES" "$1"
   || { echo "  FAIL ...in $2 calls, want 1 to $TEXT_PAGES search + $TEXT_CASES threads"; fail=1; }
 check "  ...without touching the desk door" "0" "$3"
 R=$(view ChatwootCasesMentioning "{\"text\": \"$TERM_\", \"limit\": 100000}")
-check "view: ChatwootCasesMentioning cases" "$TEXT_CASES" "$(printf "%s\n" "$R" | py 'import json,sys; print(len({r["caseId"] for r in json.load(sys.stdin)["data"]}))')"
-check "  ...every row's message contains the words" "0" "$(printf "%s\n" "$R" | py "import json,sys; print(sum('$TERM_' not in (r['message'] or '').lower() for r in json.load(sys.stdin)['data']))")"
+check "view: ChatwootCasesMentioning cases" "$TEXT_CASES" "$(whole "$R" 'import json,sys; print(len({r["caseId"] for r in d["data"]}))')"
+check "  ...every row's message contains the words" "0" "$(whole "$R" "import json,sys; print(sum('$TERM_' not in (r['message'] or '').lower() for r in d['data']))")"
 
-echo "== Cn: a company is its exact domain, and a name finds candidates, never counts =="
+echo "== L6: a window on a business day is read from Chatwoot, not from the whole desk =="
+# Ground truth from the PLAIN LIST, which the desk door no longer uses, walked whole: every status
+# and the three business days of each case. Each bound is a day the desk holds (its median), so the
+# day itself is the case a strict comparison must leave out.
+DAYS=$(py "
+import json, urllib.request
+rows = []; page = 1
+while True:
+    req = urllib.request.Request('$API/conversations?status=all&assignee_type=all&sort_by=created_at_asc&page=%d' % page,
+                                 headers={'api_access_token': '$CHATWOOT_API_TOKEN'})
+    got = json.load(urllib.request.urlopen(req))['data']['payload']
+    if not got: break
+    rows += got; page += 1
+def days(k): return sorted(c['custom_attributes'].get(k) for c in rows if c['custom_attributes'].get(k))
+o, u, cl = days('opened_on'), days('updated_on'), days('closed_on')
+d, e, f = o[len(o) // 2], u[len(u) // 2], cl[len(cl) // 2]
+print(d, sum(x > d for x in o), sum(x < d for x in o), sum(x >= d for x in o),
+      e, sum(c['status'] == 'open' and (c['custom_attributes'].get('updated_on') or '') > e for c in rows),
+      f, sum(x > f for x in cl), sum(x < f for x in cl),
+      sum(c['status'] == 'resolved' and (c['custom_attributes'].get('closed_on') or '') > f for c in rows))")
+set -- $DAYS; DAY=$1; OPENED_AFTER=$2; OPENED_BEFORE=$3; OPENED_SINCE=$4; UDAY=$5; OPEN_UPDATED_AFTER=$6; CDAY=$7; CLOSED_AFTER=$8; CLOSED_BEFORE=$9; RESOLVED_CLOSED_AFTER=${10}
+echo "  opened after $DAY: $OPENED_AFTER, before: $OPENED_BEFORE, on or after: $OPENED_SINCE; open and updated after $UDAY: $OPEN_UPDATED_AFTER; closed after $CDAY: $CLOSED_AFTER, before: $CLOSED_BEFORE"
+WINDOW_PAGES=$(( (OPENED_AFTER + 24) / 25 ))
+# Read FRESH, so the cost is this question's and not a cache's.
+DESK="(:ChatwootDesk {status:'all'})-[:HAS_CASE {ai: {fresh: true}}]->(c:SupportCase)"
+# The cases themselves, not a count, so the walk is what is measured: a count is one call (below).
+set -- $(kg "MATCH $DESK WHERE c.openedOn > '$DAY' RETURN size(collect(DISTINCT c.id)) AS n" | cost)
+check "cases opened after $DAY" "$OPENED_AFTER" "$1"
+[ "$3" -le "$WINDOW_PAGES" ] && echo "  ok   ...in $3 desk call(s), the window's pages, not the desk's" \
+  || { echo "  FAIL ...in $3 desk calls, more than the window's $WINDOW_PAGES pages"; fail=1; }
+set -- $(kg "MATCH $DESK WHERE c.openedOn > '$DAY' RETURN count(c) AS n" | cost)
+check "how many opened after $DAY" "$OPENED_AFTER" "$1"
+[ "$3" -le "$WINDOW_PAGES" ] && echo "  ok   ...in $3 desk call(s)" \
+  || { echo "  FAIL ...in $3 desk calls, more than the window's $WINDOW_PAGES pages"; fail=1; }
+set -- $(kg "MATCH $DESK WHERE c.openedOn < '$DAY' RETURN count(c) AS n" | cost)
+check "how many opened before $DAY" "$OPENED_BEFORE" "$1"
+# Inclusive: Chatwoot has only the strict comparison, so the host sends `> the day before`
+# (granularity: day). The bound day is the median, so it must be counted.
+set -- $(kg "MATCH $DESK WHERE c.openedOn >= '$DAY' RETURN size(collect(DISTINCT c.id)) AS n" | cost)
+check "cases opened on or after $DAY, the bound day included" "$OPENED_SINCE" "$1"
+SINCE_PAGES=$(( (OPENED_SINCE + 24) / 25 ))
+[ "$3" -le "$SINCE_PAGES" ] && echo "  ok   ...in $3 desk call(s), the window's pages" \
+  || { echo "  FAIL ...in $3 desk calls, more than the window's $SINCE_PAGES pages"; fail=1; }
+set -- $(kg "MATCH (:ChatwootDesk {status:'open'})-[:HAS_CASE {ai: {fresh: true}}]->(c:SupportCase) WHERE c.updatedOn > '$UDAY' RETURN count(c) AS n" | cost)
+check "open cases updated after $UDAY" "$OPEN_UPDATED_AFTER" "$1"
+set -- $(kg "MATCH $DESK WHERE c.closedOn > '$CDAY' RETURN count(c) AS n" | cost)
+check "cases closed after $CDAY" "$CLOSED_AFTER" "$1"
+set -- $(kg "MATCH $DESK WHERE c.closedOn < '$CDAY' RETURN count(c) AS n" | cost)
+check "cases closed before $CDAY (a case never closed is in neither)" "$CLOSED_BEFORE" "$1"
+# A status on the case is sent to Chatwoot on this door, and a count over it is Chatwoot's total for
+# that filter: it must equal the resolved cases, and the rows read the same way must too.
+set -- $(kg "MATCH $DESK WHERE c.status = 'resolved' RETURN count(c) AS n" | cost)
+check "resolved cases, a status on the case sent to Chatwoot" "$RESOLVED" "$1"
+check "  ...counted in one call" "1" "$3"
+set -- $(kg "MATCH $DESK WHERE c.status = 'resolved' RETURN size(collect(DISTINCT c.id)) AS n" | cost)
+check "  ...the same as the resolved rows" "$RESOLVED" "$1"
+[ "$3" -le $(( (RESOLVED + 24) / 25 + 1 )) ] && echo "  ok   ...rows in $3 desk call(s)" \
+  || { echo "  FAIL ...rows in $3 desk calls for $RESOLVED resolved cases"; fail=1; }
+set -- $(kg "MATCH $DESK WHERE c.status = 'open' AND c.priority = 'high' RETURN count(c) AS n" | cost)
+OPEN_HIGH=$(py "
+import json, urllib.request
+n = 0; page = 1
+while True:
+    req = urllib.request.Request('$API/conversations?status=open&assignee_type=all&sort_by=created_at_asc&page=%d' % page,
+                                 headers={'api_access_token': '$CHATWOOT_API_TOKEN'})
+    rows = json.load(urllib.request.urlopen(req))['data']['payload']
+    if not rows: break
+    n += sum(1 for c in rows if c.get('priority') == 'high'); page += 1
+print(n)")
+check "open high-priority cases, both sent to Chatwoot" "$OPEN_HIGH" "$1"
+check "  ...counted in one call" "1" "$3"
+# A count BY priority: every priority Chatwoot holds is one of four, or none (`valueDomain`), so it is one
+# count per priority and one for the desk, the cases with none being what the four leave. Each group must
+# equal Chatwoot's own count for that priority, the none group included.
+GROUPED=$(kg "MATCH $DESK RETURN c.priority AS priority, count(c) AS n")
+WANT=$(py "
+import json, urllib.request
+def count(payload):
+    req = urllib.request.Request('$API/conversations/filter', data=json.dumps({'payload': payload}).encode(), method='POST',
+                                 headers={'api_access_token': '$CHATWOOT_API_TOKEN', 'Content-Type': 'application/json'})
+    return json.load(urllib.request.urlopen(req))['meta']['all_count']
+req = urllib.request.Request('$API/conversations?status=all&assignee_type=all', headers={'api_access_token': '$CHATWOOT_API_TOKEN'})
+total = json.load(urllib.request.urlopen(req))['data']['meta']['all_count']
+got = {p: count([{'attribute_key': 'priority', 'filter_operator': 'equal_to', 'values': [p]}]) for p in ('urgent', 'high', 'medium', 'low')}
+got['none'] = total - sum(got.values())
+print(json.dumps({k: v for k, v in sorted(got.items()) if v}))")
+check "cases by priority, one count each" "$WANT" "$(printf '%s' "$GROUPED" | py 'import json,sys
+r = json.loads(sys.stdin.read(), strict=False)
+print(json.dumps({(x["priority"] or "none"): x["n"] for x in sorted(r.get("rows") or [], key=lambda x: x["priority"] or "none")}))')"
+check "  ...in five calls" "5" "$(printf '%s' "$GROUPED" | py 'import json,sys; print(json.loads(sys.stdin.read(), strict=False).get("apiCalls"))')"
+
+# A window and a status together: the window is sent, the status applied to what comes back.
+set -- $(kg "MATCH $DESK WHERE c.closedOn > '$CDAY' AND c.status = 'resolved' RETURN count(c) AS n" | cost)
+check "resolved cases closed after $CDAY" "$RESOLVED_CLOSED_AFTER" "$1"
+
+echo "== Cn: a company is its exact domain, and a name is one company's =="
 # The battery's own readers, so this block reads the same whichever helpers the file above defines.
 # A refusal prints REFUSED, which no check expects.
 vans() { printf '%s' "$1" | python3 -c "import json,sys
@@ -187,23 +322,36 @@ pairs = {(c["company"], c["account"]) for c in d["cases"]}
 name = next(c for c, a in sorted(pairs, key=str) if a == acct and c)
 near = name.rsplit(" ", 1)[0] if " " in name else name[: max(3, len(name) - 2)]
 cand = sorted(f"{c}|{a}" for c, a in pairs if (c and near.lower() in c.lower()) or (a and near.lower() in a))
-print(json.dumps({"name": name, "near": near, "cand": ",".join(cand), "exact": sum(c == near for c, a in pairs),
+print(json.dumps({"name": name, "near": near, "cand": ",".join(cand), "exact": sum(c == near or a == near for c, a in pairs),
                   "nearDomain": acct.split(".")[0], "domainCases": sum(c["account"] == acct.split(".")[0] for c in d["cases"])}))
 PY
 )
 ct() { printf '%s' "$CN" | python3 -c 'import json,sys; print(json.load(sys.stdin)[sys.argv[1]])' "$1"; }
 NAME=$(ct name) NEAR=$(ct near)
 echo "  company '$NAME' ($ACCT); near name '$NEAR', named exactly by $(ct exact) companies"
-V=$(view ChatwootFindCompany "$(jargs name "$NEAR" limit 100000)")
-check "view: candidates for a fragment, every company whose name or domain holds it" "$(ct cand | shasum | cut -c1-12)" "$(vans "$V" 'print(",".join(sorted("%s|%s" % (r["company"], r["account"]) for r in d["data"])))' | shasum | cut -c1-12)"
-check "view: candidates named exactly the fragment" "$(ct exact)" "$(vans "$V" 'print(sum(1 for r in d["data"] if r["exactName"]))')"
-check "view: a candidate row carries no count" "account,company,exactName" "$(vans "$V" 'print(",".join(sorted(set().union(*[r.keys() for r in d["data"]]))))')"
+# What a name that is only LIKE a company's is told, and every other rule of the name lookups, is
+# tests/accuracy.py, which asks with names found on the desk; here, the one company and the cost.
+V=$(view ChatwootFindCompany "$(jargs name "$NEAR")")
+check "view: companies named exactly the fragment" "$(ct exact)" "$(vans "$V" 'print(sum(1 for r in d["data"] if r["exactName"]))')"
+check "view: a row of the finder carries no count" "account,askedFor,company,exactName,note,similarCompany" "$(vans "$V" 'print(",".join(sorted(set().union(*[r.keys() for r in d["data"]]))))')"
 V=$(view ChatwootFindCompany "$(jargs name "$NAME")")
 check "view: the exact name's domain is the one marked exact" "$ACCT" "$(vans "$V" 'print(",".join(r["account"] for r in d["data"] if r["exactName"]))')"
+check "view: the exact match is the FIRST candidate" "$ACCT:True" "$(vans "$V" 'r=d["data"][0]; print("%s:%s" % (r["account"], r["exactName"]))')"
+# The cost, read FRESH: a name becomes a domain through Chatwoot's contacts, one call per 15 found,
+# never by reading the desk (which was 69 calls for 1,717 cases).
+NAME_CONTACTS=$(curl -s -X POST "$API/contacts/filter?page=1" -H "api_access_token: $CHATWOOT_API_TOKEN" -H 'Content-Type: application/json' \
+  -d "$(python3 -c 'import json,sys; print(json.dumps({"payload": [{"attribute_key": "company_name", "filter_operator": "contains", "values": [sys.argv[1]]}]}))' "$NAME")" \
+  | python3 -c 'import json,sys; print(json.load(sys.stdin)["meta"]["count"])')
+NAME_PAGES=$(( (NAME_CONTACTS + 14) / 15 ))
+set -- $(kg "MATCH (:ChatwootCompanySearch {term: '$NAME'})-[:FINDS {ai: {fresh: true}}]->(k:ChatwootContact) WHERE k.company = '$NAME' RETURN count(DISTINCT k.accountKey) AS n" | cost)
+check "a company's domain from its name, by the contact search" "1" "$1"
+check "  ...without touching the desk door" "0" "$3"
+[ "$2" -ge 1 ] && [ "$2" -le "$NAME_PAGES" ] && echo "  ok   ...in $2 call(s), at most the $NAME_PAGES page(s) of contacts it finds" \
+  || { echo "  FAIL ...in $2 calls, want 1 to $NAME_PAGES"; fail=1; }
 # A domain that is part of the asked one is a different company: the company view answers for
 # exactly the domain it was given.
 V=$(view ChatwootCasesForCompany "$(jargs account "$(ct nearDomain)")")
-check "view: a near domain's cases are not the company's" "$(ct domainCases)" "$(vans "$V" 'print(len(d["data"]))')"
+check "view: a near domain's cases are not the company's" "$(ct domainCases)" "$(vans "$V" 'print(d["data"][0]["cases"])')"
 
 echo "== Cw: cases per company over a window of the business day they were opened =="
 # The window is the calendar month with the most cases opened, by the business day (opened_on).

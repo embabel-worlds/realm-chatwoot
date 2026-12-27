@@ -35,8 +35,10 @@
   description: >-
     The whole support desk as a door onto its cases, pinned by Chatwoot status: 'all' (the
     default), 'open', 'pending', 'resolved' or 'snoozed'. The status goes to Chatwoot, so open
-    cases fetch only those, 25 to a page. For ONE company pin the case's accountKey instead, which
-    asks Chatwoot for that company alone. Not stored.
+    cases fetch only those, 25 to a page, and so does a business day bound (>, >=, <, <=;
+    c.openedOn >= '2026-09-01', also updatedOn and closedOn), written as a bare day: a dated
+    question reads only its window. For ONE company pin the case's accountKey instead, which asks
+    Chatwoot for that company alone. Not stored.
   properties:
     status:
       metadata: { identity: "true", default: "all" }
@@ -70,6 +72,56 @@
       identity: true
       description: "The words to look for, as one phrase: matched as a case-insensitive substring of a message, not as separate words."
 
+- name: ChatwootCompanySearch
+  visibility: internal
+  userAnchor: false
+  description: >-
+    A search of the desk's contacts by the company they gave, asked of Chatwoot's contact filter:
+    MATCH (:ChatwootCompanySearch {term: 'Acme'})-[:FINDS]->(k:ChatwootContact). Every contact whose
+    company name CONTAINS the term, case ignored: a superset, so keep k.company = '…' for the one
+    meant. One call per 15 contacts found, where finding a company from its cases read the whole
+    desk. Not stored.
+  properties:
+    term:
+      identity: true
+      description: "The company name, or part of one, as given. Matched as a case-insensitive substring of the company each contact gave."
+
+- name: ChatwootEmailSearch
+  visibility: internal
+  userAnchor: false
+  description: >-
+    A search of the desk's contacts by email address, asked of Chatwoot's contact filter:
+    MATCH (:ChatwootEmailSearch {term: 'acme.com'})-[:FINDS]->(k:ChatwootContact). Every contact
+    whose email CONTAINS the term, case ignored; how a company is found from its domain, or part of
+    it. Not stored.
+  properties:
+    term:
+      identity: true
+      description: "The email address, domain or part of one, as given. Matched as a case-insensitive substring."
+
+- name: ChatwootContact
+  visibility: internal
+  userAnchor: false
+  description: >-
+    One person on the desk: a Chatwoot contact, with the company they gave and the company's domain.
+    Reached by a company or email search; accountKey is the domain the desk records on each case. No
+    contact of exactly that company means support has nothing on it, and that is the answer.
+  properties:
+    id: { type: int, identity: true, description: "Chatwoot's contact number." }
+    name: "The contact's name."
+    email: "The contact's email address."
+    company: { description: "The company name the contact gave, as they wrote it (additional attribute company_name). Not a key; accountKey is. A name differing by a legal suffix, prefix or code is a different company.", metadata: { canonical: name } }
+    accountKey: "The company's domain: the contact's email domain, lower case, which is the account_key the desk records on each of the contact's cases (seed/load_book.py writes both)."
+    companyTerm: "Echo of the company search this contact was found by."
+    emailTerm: "Echo of the email search this contact was found by."
+  virtualJoins:
+    - { anchorLabel: ChatwootCompanySearch, relationship: FINDS, keyField: term, recordKeyField: companyTerm,
+        producer: chatwootContactsByCompany, maxFanoutTotal: 5000,
+        description: "Contacts whose company name contains the term, case ignored. One call per 15 contacts." }
+    - { anchorLabel: ChatwootEmailSearch, relationship: FINDS, keyField: term, recordKeyField: emailTerm,
+        producer: chatwootContactsByEmail, maxFanoutTotal: 5000,
+        description: "Contacts whose email contains the term, case ignored. One call per 15 contacts." }
+
 - name: ChatwootConversation
   visibility: internal
   userAnchor: false
@@ -102,15 +154,15 @@
     requesterEmail: "The contact's email address."
     requesterName: "The contact's name."
     requesterCompany: { description: "The company name the contact gave, as they wrote it. Not a key; accountKey is. Compare it exactly: a name differing by a legal suffix, prefix or code is a different company.", metadata: { canonical: name } }
-    openedOn: { format: yyyy-MM-dd, description: "The business day the customer raised it (custom attribute opened_on)." }
+    openedOn: { format: yyyy-MM-dd, description: "The business day the customer raised the case. Count or filter what was opened by this, never by createdAt, which is when the row was created." }
     updatedOn: { format: yyyy-MM-dd, description: "The business day anything last happened on it (custom attribute updated_on)." }
     closedOn: { format: yyyy-MM-dd, description: "The business day it was resolved (custom attribute closed_on); null while not resolved." }
     replyCount: { type: int, description: "How many replies the thread has had, as the desk counts them (custom attribute reply_count)." }
     caseRef: "The desk's own reference for the case, where it keeps one (custom attribute case_id)."
-    labels: { type: any, description: "Chatwoot's labels on the conversation, a list of words." }
-    tags: { type: any, description: "The same labels, under the business vocabulary's name for them." }
+    labels: { type: any, cardinality: LIST, description: "Chatwoot's labels on the conversation, a list of words: match one with 'x' IN c.labels." }
+    tags: { type: any, cardinality: LIST, description: "The same labels, under the business vocabulary's name for them: a list too." }
     waitingSince: { type: int, format: "Unix epoch seconds", description: "Since when the customer has been waiting for a reply; 0 when they are not." }
-    createdAt: { type: int, format: "Unix epoch seconds", description: "When Chatwoot created the conversation row. Not the business day; openedOn is." }
+    createdAt: { type: int, format: "Unix epoch seconds", description: "When the row was created in Chatwoot (on imported data, the day of the import), not when the case was raised. For when it was opened, use openedOn." }
     lastActivityAt: { type: int, format: "Unix epoch seconds", description: "The latest message of any kind in the thread. Moves on every new message." }
     deskStatus: "Echo of the ChatwootDesk status this case was fetched under (Chatwoot's word, e.g. all or snoozed)."
     accountKeyAsked: "Echo of the company domain this case was fetched under."
@@ -118,7 +170,7 @@
   virtualJoins:
     - { anchorLabel: ChatwootDesk, relationship: HAS_CASE, keyField: status,
         recordKeyField: deskStatus, producer: chatwootConversationsByStatus, maxFanoutTotal: 50000,
-        description: "Every case on the desk in this Chatwoot status ('all' for every status), 25 to a page." }
+        description: "Every case on the desk in this Chatwoot status ('all' for every status), 25 to a page; a bare-day bound on openedOn, updatedOn or closedOn, and a status of open or resolved or a priority on the case, are sent to Chatwoot." }
     # ONE COMPANY, by itself. `materializedKeyField: accountKey` is this realm's statement that every
     # case the account producer returns carries the company in accountKey — Chatwoot filtered on that
     # very attribute — so the engine answers a case pinned on accountKey (`{accountKey: 'acme.com'}`,
@@ -152,6 +204,11 @@
       cypher: |
         MATCH (c:SupportCase) WHERE c.accountKey = 'acme.com' AND c.status = 'open'
         RETURN count(c) AS openCases
+    - q: "how many support cases were opened since the start of September"
+      cypher: |
+        MATCH (:ChatwootDesk {status: 'all'})-[:HAS_CASE]->(c:SupportCase)
+        WHERE c.openedOn >= '2026-09-01'
+        RETURN count(c) AS opened
     - q: "which customers have written to support about refunds"
       cypher: |
         MATCH (:ChatwootTextSearch {text: 'refund'})-[:HAS_CASE]->(c:SupportCase)

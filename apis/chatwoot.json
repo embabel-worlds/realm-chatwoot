@@ -332,6 +332,70 @@
      }
     }
    }
+  },
+  "/contacts/filter": {
+   "post": {
+    "operationId": "chatwootContactsFilter",
+    "summary": "Contacts matching attribute filters, one page of 15 (the source's fixed page size)",
+    "description": "Verified on a running desk (2026-12-03): `company_name` (the company the contact gave) and `email` take `contains`, which is a case-insensitive substring match ('meridian analytics' finds 'Meridian Analytics GmbH'), and `equal_to`. meta.count is the total; payload is one page of 15. A read: it changes nothing, despite being a POST.",
+    "parameters": [
+     {
+      "name": "page",
+      "in": "query",
+      "schema": {
+       "type": "integer"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "payload": {
+          "type": "array",
+          "description": "Filter clauses, as for the conversation filter; `values` holds one value.",
+          "items": {
+           "type": "object",
+           "properties": {
+            "attribute_key": {
+             "type": "string"
+            },
+            "filter_operator": {
+             "type": "string"
+            },
+            "values": {
+             "type": "array",
+             "items": {
+              "type": "string"
+             }
+            },
+            "query_operator": {
+             "type": "string"
+            }
+           }
+          }
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "payload is the page of contacts; meta.count the total",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     }
+    }
+   }
   }
  }
 }

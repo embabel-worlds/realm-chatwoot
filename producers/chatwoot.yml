@@ -1,12 +1,16 @@
-# Five producers, all through Chatwoot's own application API — never its database.
+# Six producers, all through Chatwoot's own application API — never its database.
 #
 # WHICH DOOR ANSWERS WHAT, and what it costs. The desk door reads a whole status (every case on
 # the desk in one page walk); the account door asks Chatwoot for ONE company's cases; the text door
 # asks Chatwoot which conversations contain some words; the thread door reads one conversation's
-# messages. A question about one company costs that company's cases, not the desk's:
+# messages; the two contact doors turn a company's name, or part of its domain, into the domain the
+# account door takes. A question about one company costs that company's cases, not the desk's:
 #
 #   MATCH (c:SupportCase) WHERE c.accountKey = 'acme.com'          one filter call (the account door)
 #   MATCH (:ChatwootDesk {status:'all'})-[:HAS_CASE]->(c)           every case, 25 to a page
+#
+# The desk door asks Chatwoot's filter, so a window on the business days (`openedOn > '2026-09-01'`)
+# goes to Chatwoot too; see the door for which comparisons can, and which it does not send.
 #
 # The engine takes the account door for the first form by itself, because the join declares
 # `materializedKeyField: accountKey` (types/chatwoot.yml).
@@ -23,39 +27,143 @@
 # RACK_ATTACK_LIMIT on the server). A sweep of a large desk is tens of pages; a thread fan-out is one
 # call per conversation. Both are why the narrow doors exist and why the thread is cached long.
 
-# The desk by status — the scan door. The anchor key IS Chatwoot's own `status` argument, so the door
-# needs no invented parameter and the narrowing happens at the source.
+# The desk by status — the scan door. It asks Chatwoot's FILTER endpoint, not the plain list, because
+# the filter is the only one that takes a date: the list takes a status and nothing a case carries,
+# so "cases opened after September" used to read every page of the desk (69 calls for 1,717 cases)
+# and drop most of them in the graph. Through the filter the window goes to Chatwoot and only its
+# own cases come back (163 cases, 7 calls).
+#
+# THE KEY IS CHATWOOT'S OWN STATUS WORD, sent as the first clause. Each word asks exactly what the
+# list's `status=` did, verified on a running desk word for word (all 1,717, open 1,692, resolved 25,
+# pending 0, snoozed 0, each equal to the list's all_count):
+#   - 'all' is a status the filter itself understands as every status, so the door needs no clause
+#     left out and no second shape for it;
+#   - 'pending' is Chatwoot's pending ALONE and 'snoozed' Chatwoot's snoozed alone. The graph's
+#     `status = 'pending'` is both (see `compute`), which is why ChatwootDesk keeps Chatwoot's words
+#     rather than the graph's.
 - name: chatwootConversationsByStatus
   kind: api
-  operation: chatwootConversationsList
-  records: "$.data.payload[*]"
-  keyArg: status
+  operation: chatwootConversationsFilter
+  records: "$.payload[*]"
+  keyArg: "payload.0.values"
   # One status per call: a page walk belongs to one status, and 'all' is a status of its own.
   batchSafe: false
+  # Every status the graph holds for a case, each sent to Chatwoot exactly by a rule below: what lets a count
+  # by status be one count per status, and a question about one status ask only that one.
+  domains:
+    status: [open, pending, resolved]
   echoKeyAs: deskStatus
   args:
-    assignee_type: all
-    # Load-bearing. Chatwoot's default order is by last activity, which MOVES while pages are being
-    # read: a conversation touched between two page reads is seen twice or not at all. Creation
-    # order does not move.
-    sort_by: created_at_asc
-  # Creation order, oldest first, so `ORDER BY c.createdAt LIMIT n` can stop after the pages it needs.
-  orderedBy: [{ property: createdAt }]
+    payload:
+      - attribute_key: status
+        filter_operator: equal_to
+        values: []
+        custom_attribute_type: null
+  # The filter answers in last-activity order, newest first, and takes no sort argument (read in the
+  # v4.17.1 source: FilterService#conversations is `sort_on_last_activity_at`, whatever is asked).
+  # That order MOVES: a conversation with a new message while the pages are being read jumps to the
+  # front, and is missed if the front page has been read. The pages after the first are fetched
+  # concurrently, once the first page's total says how many there are, so the window is the few
+  # seconds of one walk; what can go missing is only a conversation that changed during it, and a
+  # page boundary that shifts reads one case twice, which identity folds into one. The plain list
+  # could be read in creation order, which does not move, but it cannot be told a date, and every
+  # dated question paid for the whole desk to avoid that window.
+  orderedBy: [{ property: lastActivityAt, descending: true }]
   # 2,000 pages is 50,000 conversations: a mid-market desk's history, read once per cache window. The
-  # door's maxFanoutTotal matches it, or the engine would keep only its default 5,000 of what was read.
-  # `total`: the list answer carries the desk's count on every page, so after page one the walk knows
-  # how many pages remain and fetches them concurrently (me#1539).
-  paging: { style: page, param: page, size: 25, maxPages: 2000, total: data.meta.all_count }
-  # The list endpoint takes the status and nothing else that a case carries: a company, a priority, a
-  # date or an id in a query is the graph's to apply on this door, and an empty list says so. A query
-  # about ONE company does not come through here — see the account door below.
-  pushdown: []
-  # "How many are open" is in the FIRST response — `all_count` beside the page — so it costs one call
-  # rather than a walk, and it has no ceiling. `records: "$"` reads the ENVELOPE: the producer's own
-  # path selects a conversation, and a conversation carries no total (me#1402).
+  # join's maxFanoutTotal matches it, or the engine would keep only its default 5,000 of what was read.
+  paging: { style: page, param: page, size: 25, maxPages: 2000, total: meta.all_count }
+  # Each clause is a JSON object appended after the status clause, and `query_operator` on the
+  # PRECEDING clause is how Chatwoot spells AND (see the account door below for what else is fragile).
+  #
+  # Only what Chatwoot answers EXACTLY as the graph would is pushed, because a pushed filter is
+  # trusted: the engine may skip its own comparison and push a LIMIT over what comes back. Each rule
+  # was checked on a running desk against the same comparison applied to a full walk.
+  pushdown:
+    # A status or a priority on the CASE, as on the company door. Only `open` and `resolved`: the
+    # graph's `pending` is Chatwoot's pending AND snoozed, so a pending question walks the status and
+    # filters in the graph. Each was checked on a running desk: `all` AND status open is 1,692, the
+    # list's own open count. A count over a pushed status is Chatwoot's total for exactly that filter,
+    # one call (it read 1 for 25 resolved cases on hosts before embabel/me#4236).
+    - property: status
+      op: EQUALS
+      valuePattern: "^(open|resolved)$"
+      argPath: payload.-
+      clause:
+        attribute_key: status
+        filter_operator: equal_to
+        values: ["{value}"]
+        custom_attribute_type: null
+      linkPrevious: { query_operator: AND }
+    # The graph's `pending` is Chatwoot's pending AND snoozed (see `status` under compute), so it is sent as
+    # both: Chatwoot's equal_to takes a list and answers either, which is exactly the graph's pending.
+    - property: status
+      op: EQUALS
+      valuePattern: "^(pending)$"
+      argPath: payload.-
+      clause:
+        attribute_key: status
+        filter_operator: equal_to
+        values: ["pending", "snoozed"]
+        custom_attribute_type: null
+      linkPrevious: { query_operator: AND }
+    - property: priority
+      op: EQUALS
+      valuePattern: "^(urgent|high|medium|low)$"
+      # Every priority Chatwoot holds is one of these four, or none: `valueDomain` says so, which lets a
+      # count by priority be asked as one count per priority and one for the whole desk.
+      valueDomain: true
+      argPath: payload.-
+      clause:
+        attribute_key: priority
+        filter_operator: equal_to
+        values: ["{value}"]
+        custom_attribute_type: null
+      linkPrevious: { query_operator: AND }
+    #
+    # THE BUSINESS DAYS. The desk defines opened_on, updated_on and closed_on as DATE attributes, and
+    # Chatwoot compares a date attribute by the day, strictly: `is_greater_than` is `>` and
+    # `is_less_than` is `<`, a case without the attribute matching neither. The graph holds the same
+    # days as 'YYYY-MM-DD' text, whose order is the days' order, so a bare day written after `>` or
+    # `<` keeps the same cases at both ends (checked at the first quartile, the median and the last
+    # day of each attribute, the bound day itself included). The pattern takes a bare day only: a
+    # date-time names an instant, which a comparison by the day cannot keep exactly. Its capture
+    # group is load-bearing: the engine sends group 1, and a pattern without one refuses every value.
+    #
+    # `>=` and `<=` reach Chatwoot too, through `granularity: day`: Chatwoot has no inclusive
+    # comparison, so the host sends `>= D` as `> D-1` and `<= D` as `< D+1` on a BARE day, which
+    # keeps the same cases over stored days. A bound with a time of day is not moved, and stays in
+    # the graph. Equality on a day is not pushed: the filter has no `equal_to` on a date that the
+    # engine could be sure means the same day.
+    - { property: openedOn, op: GREATER_THAN, valuePattern: '^(\d{4}-\d{2}-\d{2})$', argPath: payload.-,
+        clause: { attribute_key: opened_on, filter_operator: is_greater_than, values: ["{value}"], custom_attribute_type: conversation_attribute },
+        granularity: day, linkPrevious: { query_operator: AND } }
+    - { property: openedOn, op: LESS_THAN, valuePattern: '^(\d{4}-\d{2}-\d{2})$', argPath: payload.-,
+        clause: { attribute_key: opened_on, filter_operator: is_less_than, values: ["{value}"], custom_attribute_type: conversation_attribute },
+        granularity: day, linkPrevious: { query_operator: AND } }
+    - { property: updatedOn, op: GREATER_THAN, valuePattern: '^(\d{4}-\d{2}-\d{2})$', argPath: payload.-,
+        clause: { attribute_key: updated_on, filter_operator: is_greater_than, values: ["{value}"], custom_attribute_type: conversation_attribute },
+        granularity: day, linkPrevious: { query_operator: AND } }
+    - { property: updatedOn, op: LESS_THAN, valuePattern: '^(\d{4}-\d{2}-\d{2})$', argPath: payload.-,
+        clause: { attribute_key: updated_on, filter_operator: is_less_than, values: ["{value}"], custom_attribute_type: conversation_attribute },
+        granularity: day, linkPrevious: { query_operator: AND } }
+    - { property: closedOn, op: GREATER_THAN, valuePattern: '^(\d{4}-\d{2}-\d{2})$', argPath: payload.-,
+        clause: { attribute_key: closed_on, filter_operator: is_greater_than, values: ["{value}"], custom_attribute_type: conversation_attribute },
+        granularity: day, linkPrevious: { query_operator: AND } }
+    - { property: closedOn, op: LESS_THAN, valuePattern: '^(\d{4}-\d{2}-\d{2})$', argPath: payload.-,
+        clause: { attribute_key: closed_on, filter_operator: is_less_than, values: ["{value}"], custom_attribute_type: conversation_attribute },
+        granularity: day, linkPrevious: { query_operator: AND } }
+    # NOT pushed: createdAt and lastActivityAt. Chatwoot filters them by the DAY (`created_at::date`)
+    # and the graph holds them as epoch seconds, so no bound written in the graph's terms names the
+    # day Chatwoot would compare. A business-day question uses openedOn, which is the truth for a
+    # desk loaded from another system anyway (see the types' note on the two clocks).
+  # "How many" is `meta.all_count` on the FIRST response, so it costs one call rather than a walk.
+  # A count over a pushed status, priority or window is that filter's own total, one call too: 177
+  # cases opened after August 31 in 1 call, where reading the window's pages took 8. A host before
+  # embabel/me#4236 read the pages for a window and counted a pushed status as 1.
+  # `records: "$"` reads the ENVELOPE: a conversation carries no total (me#1402).
   aggregates:
     - measure: count
-      valueField: data.meta.all_count
+      valueField: meta.all_count
       records: "$"
   project:
     id: id
@@ -141,6 +249,9 @@
     - property: priority
       op: EQUALS
       valuePattern: "^(urgent|high|medium|low)$"
+      # Every priority Chatwoot holds is one of these four, or none: `valueDomain` says so, which lets a
+      # count by priority be asked as one count per priority and one for the whole desk.
+      valueDomain: true
       argPath: payload.-
       clause:
         attribute_key: priority
@@ -203,6 +314,11 @@
   args:
     assignee_type: all
     sort_by: created_at_asc
+  # Neither leaves a conversation out. `all` is every assignee and nobody: on a running desk the search
+  # found the same conversations with it, without it, and as the assigned and unassigned ones together.
+  # `sort_by` is an order. What the search does leave out is not in these arguments: conversations in
+  # inboxes the token's user cannot see.
+  restricts: { assignee_type: nothing, sort_by: nothing }
   orderedBy: [{ property: createdAt }]
   paging: { style: page, param: page, size: 25, maxPages: 200 }
   # The search takes the text and nothing else a case carries.
@@ -257,6 +373,11 @@
   args:
     after: 0
     before: 2147483648
+  # The two bounds leave no message out: ids start above 0, and a `before` above 2147483647 sets no upper
+  # bound (the same thread came back with before at 2^40). They are what makes Chatwoot return the thread
+  # and not its latest 20. The endpoint's own cap of 1,000 messages is not theirs, and no argument lifts it:
+  # the type and ChatwootCasesMentioning say so.
+  restricts: { after: nothing, before: nothing }
   # The thread comes back whole or not at all — the endpoint has no filter — so a `messageType = 0`
   # in a query is always applied graph-side. Declared empty so the engine knows that is the source's
   # shape and not a missing rule.
@@ -277,3 +398,63 @@
     fromCustomer: "r.messageType = 0"
     sentOn: "toString(date(datetime({epochSeconds: r.sentAt})))"
   cache: { kind: ttl, seconds: 86400, negativeTtlSeconds: 86400 }
+
+# Contacts by the company they gave, and by email: how a NAME becomes a company's domain without
+# reading the desk. ChatwootFindCompany used to take every case on the desk (69 calls for 1,717
+# cases, 20-60 s cold) to list the companies on it; Chatwoot's contact filter answers the same
+# question for one term in one call per 15 contacts (verified 2026-12-03: 'meridian analytics' finds
+# the five Meridian Analytics companies in one call, case ignored). A contact's company is the
+# `company_name` it gave, and its domain is its email's, which is what the desk keys each of its
+# cases by (`account_key`); both are written by seed/load_book.py.
+#
+# The two searches are two producers because a key goes to ONE clause: Chatwoot's filter has no
+# "either attribute" operator that takes a single value, and a clause per attribute joined by OR
+# would need the key twice.
+- name: chatwootContactsByCompany
+  kind: api
+  operation: chatwootContactsFilter
+  records: "$.payload[*]"
+  keyArg: "payload.0.values"
+  batchSafe: false
+  echoKeyAs: companyTerm
+  args:
+    payload:
+      - attribute_key: company_name
+        filter_operator: contains
+        values: []
+  # Fifteen to a page, fixed, and meta.count is the total.
+  paging: { style: page, param: page, size: 15, maxPages: 200, total: meta.count }
+  # Every record IS the answer to its search; a filter on top of it would split one search's cache.
+  pushdown: []
+  project:
+    id: id
+    name: name
+    email: email
+    company: additional_attributes.company_name
+  compute:
+    accountKey: "CASE WHEN r.email IS NULL THEN null ELSE toLower(split(r.email, '@')[1]) END"
+  # A search that found nobody is as much an answer as one that found somebody.
+  cache: { kind: ttl, seconds: 300, negativeTtlSeconds: 300 }
+
+- name: chatwootContactsByEmail
+  kind: api
+  operation: chatwootContactsFilter
+  records: "$.payload[*]"
+  keyArg: "payload.0.values"
+  batchSafe: false
+  echoKeyAs: emailTerm
+  args:
+    payload:
+      - attribute_key: email
+        filter_operator: contains
+        values: []
+  paging: { style: page, param: page, size: 15, maxPages: 200, total: meta.count }
+  pushdown: []
+  project:
+    id: id
+    name: name
+    email: email
+    company: additional_attributes.company_name
+  compute:
+    accountKey: "CASE WHEN r.email IS NULL THEN null ELSE toLower(split(r.email, '@')[1]) END"
+  cache: { kind: ttl, seconds: 300, negativeTtlSeconds: 300 }

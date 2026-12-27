@@ -19,9 +19,8 @@ how the rest of the business finds out what they know.
 ## What's inside
 
 - `apis/` — five operations of Chatwoot's application API, vendored and curated, each with
-  what was found by calling it or reading its source: `status` narrows at the source;
-  `sort_by=created_at_asc` is the only stable order to page by; the filter endpoint's `values` is
-  **not** an IN-list; `q` searches message text and then ignores `status`; a thread asked for
+  what was found by calling it or reading its source: the filter endpoint takes a status and a
+  window on a date attribute, and its `values` is **not** an IN-list; `q` searches message text and then ignores `status`; a thread asked for
   without `after`/`before` is only its latest 20 messages. Two of them write:
   - `chatwootConversationAssign` puts a conversation in an agent's or a team's queue
     (`assignee_id: 0` unassigns).
@@ -35,17 +34,21 @@ how the rest of the business finds out what they know.
   authority lets it act.
 - `types/` — three doors onto a case, `ChatwootDesk` (pinned by status, default `all`),
   `ChatwootCompanyCases` (one company, by domain) and `ChatwootTextSearch` (the cases whose
-  threads contain some words); `ChatwootConversation` (`parents: [SupportCase]`) and
-  `ChatwootMessage` (`parents: [SupportMessage]`).
+  threads contain some words); `ChatwootCompanySearch` and `ChatwootEmailSearch` (the desk's
+  contacts by the company they gave or by email, which is how a name becomes a domain);
+  `ChatwootConversation` (`parents: [SupportCase]`), `ChatwootMessage` (`parents: [SupportMessage]`)
+  and `ChatwootContact`.
 - `producers/` — the desk by status, one company's cases by domain, the cases Chatwoot's search
-  finds for some text, and a conversation's thread.
-- `views/` — `ChatwootOpenCases` (filterable by priority), `ChatwootFindCompany` (a name or
-  fragment to candidate company names and domains, no counts), `ChatwootCasesForCompany`,
-  `ChatwootCasesMentioning`, `ChatwootOpenCasesByAccount`, `ChatwootCaseCounts`,
-  `ChatwootCompanies` (cases per company, optionally over a window of the day each was opened).
-  All prefixed: view names resolve globally across realms. A company is its
-  domain, matched exactly: a near name is a different company with a different domain, and no
-  rows for a domain is the answer.
+  finds for some text, a conversation's thread, and contacts by company name or by email.
+- `views/` — `ChatwootOpenCases` (filterable by priority), `ChatwootCompanyCases` (one company's cases
+  from its name), `ChatwootCasesForCompany` (from its domain), `ChatwootFindCompany` (is there a company
+  of this name, and its domain), `ChatwootCasesMentioning`, `ChatwootOpenCasesByAccount`,
+  `ChatwootCaseCounts`, `ChatwootCaseCountsAtPriority`, `ChatwootCompanies` (cases per company,
+  optionally over a window of the day each was opened). All prefixed: view names resolve globally across
+  realms.
+- `tests/accuracy.py` — every view against Chatwoot's plain listings: exactly the right rows, and that a
+  caller is told what was left out. `tests/accuracy-questions.py` writes questions in plain words with
+  their answers computed from Chatwoot, for a model to be measured on.
 - `tests/verify.sh` — ground truth from Chatwoot itself, then the traversal by the
   vocabulary's labels, then the views, then what they COST: one company without the desk door,
   a thread read whole, words found by Chatwoot's search. Exact equality, one command.
@@ -56,6 +59,25 @@ how the rest of the business finds out what they know.
 - `stack/` — a disposable Chatwoot in Docker with its first boot automated.
 - `seed/load_book.py` — loads the support part of a product-neutral book.
 
+## What a name is told
+
+A company is asked for by its whole name. Capitals, spaces and punctuation are typing and do not matter;
+any other word does, a legal suffix included: 'Acme AB' is not 'Acme'.
+
+| Asked for | `ChatwootCompanyCases` and `ChatwootFindCompany` answer |
+|---|---|
+| a name one company has | that company alone, with the name asked (`askedFor`) and its own (`company`) on every row; the finder adds that the name with any other word is another company |
+| a name a company has, with no such case | one row, `cases` 0: `"<name>" is on the support desk and has no open cases.` |
+| a name nobody has | one row, `cases` 0: `NO COMPANY NAMED "<name>" on the support desk: it has no support cases. Do not answer with another company, however similar its name.` It says how to look for similar names, not whether there are any |
+| the same, with the finder's `similar: true` | that row, then similar names in their own column, `similarCompany`, with no domain |
+
+A row with `cases` 0 carries a null `caseId`: count `cases`, not rows. The row says so in words because
+"no rows" is ambiguous, and because the host marks it `FETCHED_NOT_MATCHED` when the search read similar
+names on the way. Cypher cannot tell a search that failed from one that found nobody; the host marks such
+a result partial, and the row says to ask again when it is.
+
+Every view that lists up to `limit` rows says how many there are altogether, in a column.
+
 ## What a question costs
 
 Chatwoot lists conversations 25 to a page and throttles each client IP (Rack::Attack, 3,000
@@ -64,29 +86,40 @@ of what it costs:
 
 | Question | Door | Calls |
 |---|---|---|
-| everything open, counts by status, busiest companies | `ChatwootDesk` | one per 25 cases in that status (a count alone: one) |
+| counts by status (`ChatwootCaseCounts`; one priority: `ChatwootCaseCountsAtPriority`) | `ChatwootDesk`, one count per Chatwoot status | 4 |
+| everything open, busiest companies | `ChatwootDesk` | one per 25 cases in that status (a count alone: one) |
+| cases opened, updated or closed after or before a day — `WHERE c.openedOn > '2026-09-01'` | `ChatwootDesk`, the window sent to Chatwoot | one per 25 cases in the window, a count too |
 | one company's cases — `WHERE c.accountKey = 'acme.com'` | `ChatwootCompanyCases`, taken by the engine itself | one per 25 of that company's cases (a count alone: one) |
+| one company's cases from its name — `ChatwootCompanyCases` | `ChatwootCompanySearch`, then `ChatwootCompanyCases` | two; one when nobody has the name |
+| a company's domain from its name — `ChatwootFindCompany` | `ChatwootCompanySearch`, `ChatwootEmailSearch` | two; `similar: true` adds one per 15 contacts for each word of the name |
 | which cases say some words | `ChatwootTextSearch` | one per 25 cases found, then one thread read per case found |
 | a case's thread | `HAS_MESSAGE` | one per case, cached until something is said in it |
 
 A query that pins a case's `accountKey` — inline, by `WHERE`, or with an `IN` list — goes through
 the company door without naming it, because the join declares `materializedKeyField: accountKey`.
-A filter on anything else a case carries (priority, requester, dates) is applied in the graph
-after the door it went through, so a question about one company should say the company. On the
-company door a status of `open` or `resolved` and a priority are sent to Chatwoot too; `pending`
-is not, because the graph's pending includes Chatwoot's snoozed.
+On the company door a status of `open` or `resolved` and a priority are sent to Chatwoot too;
+`pending` is not, so it is kept from that company's cases in the graph. On the desk door a
+bare business day under `>`, `>=`, `<` or `<=` (`c.openedOn >= '2026-09-01'`, also `updatedOn` and
+`closedOn`) is sent, so a dated question reads only its window, and so are a status of `open` or
+`resolved` and a priority on the case.
+Anything else a case carries (requester, kind, the row clocks) is applied in the graph after the
+door it went through, so a question about one company should say the company.
 
 What is NOT pushed, and why:
 
-- **A bare `WHERE c.status = 'open'`** reads the desk at `all` and filters: the desk door is
-  keyed by status, but the graph's status folds snoozed into pending, so a status on the case is
-  not the door's key. Write `(:ChatwootDesk {status:'open'})` to read only the open ones.
+- **A business-day bound with a time of day** (`c.openedOn >= '2026-09-01T12:00:00Z'`). Chatwoot
+  compares by the day, strictly; a bare day under `>=` or `<=` is sent moved by a day
+  (`granularity: day`), but part of a day cannot be said, so it stays in the graph.
+- **`createdAt` and `lastActivityAt`.** Chatwoot filters them by the day and the graph holds epoch
+  seconds, so no bound in the graph's terms names the day Chatwoot compares. Use the business days.
+
 - **Words in a thread through `(c)-[:HAS_MESSAGE]->(m) WHERE m.body CONTAINS …`**: a filter on
   the message cannot narrow which conversations are read, so that shape reads one thread per case.
   Start from `ChatwootTextSearch` (or the `ChatwootCasesMentioning` view) and only the threads
   Chatwoot found are read.
 - **The requester's email or company name**: Chatwoot's conversation filter cannot test the
-  contact. `accountKey` is the company key.
+  contact. `accountKey` is the company key; `ChatwootCompanyCases` goes from a name to it through the
+  contacts.
 
 Chatwoot's `/search/messages` is not used for text: it looks back three months only, and with
 full-text search switched on it matches whole words, so it would find fewer cases than contain the
@@ -112,7 +145,7 @@ commit `dist/` with it.
 ## Setup
 
 1. **realm-business-vocabulary installed first.** It declares `SupportCase` and
-   `SupportMessage`. A realm cannot yet declare that it needs another.
+   `SupportMessage`. The realm `requires` it, so installing this realm brings it in.
 2. A Chatwoot and a user's access token (Profile settings → Access Token). For a demo,
    `stack/` brings one up and mints the token.
 3. `CHATWOOT_API_TOKEN` in the appliance's environment (`secrets.env` beside the compose file
@@ -174,20 +207,31 @@ work, because no CRM realm can produce an `accountKey` yet: Odoo holds a website
 
 ## Things found the hard way
 
-- An **optional view filter must test a plain variable**, after a `WITH`. Written against the
-  node (`$p = '' OR c.priority = $p`), the engine lifts `c.priority = ''` out of the `OR` as a
-  predicate on the fetched records, and an empty parameter filters out every row — a view that
-  returns nothing, with no warning. `tests/verify.sh` is what caught it.
+- Chatwoot's **contact filter leaves `%` a wildcard** (it is an ILIKE that does not escape it), so
+  `a%c%m%e%` finds 'Acme' however it is spaced or punctuated. `ChatwootCompanyCases` and
+  `ChatwootFindCompany` search with it and keep the exact name in the graph. A Chatwoot that began to
+  escape it would answer "no company" for every name: `tests/accuracy.py` is what would say so.
+- A **RETURN expression is printed back to the caller** (`columnSources`). A `CASE` holding the words "no
+  company of that name" put them in every answer, so the words are built inside the row.
+- **Several searches keyed by computed variables in one query are refused** (`PARTIAL_RESULT: the key … is
+  computed from`), where one is not. The finder runs its name searches as one `UNWIND` over terms.
 - A **path parameter needs string mode** (`keyTemplate: "{key}"` with `"{keys}"` in `args`).
   List mode asked Chatwoot for conversation `[182]`.
 - The host reads producer YAML **without resolving anchors**, so the two conversation
   producers carry the same `project` written out twice. Keep them identical.
 - Chatwoot's **default conversation order moves while you page** (it is by last activity).
-  `sort_by=created_at_asc` does not.
+  `sort_by=created_at_asc` does not, but only the list takes it, and the list takes no date. The
+  desk door reads the filter, which is always in last-activity order: a case touched during the few
+  seconds of a walk can be missed, and the door's note says so. The text door still reads the list
+  in creation order.
 - A **thread asked for with no arguments is its latest 20 messages**, silently. The realm asks
   for `after=0&before=2147483648`, the whole thread oldest first up to 1,000.
 - A **thread is cached for a day, keyed on the conversation AND its last activity.** Chatwoot moves
   `last_activity_at` on every message it records, so a thread with something new in it is a new
   key and is read again; one that has not moved — every resolved case — is read once.
+- **A count over a pushed filter needs a host with embabel/me#4236.** The desk door sends a status,
+  a priority and a window on the business days to Chatwoot, and the count is the filter's own total.
+  An older host counted a pushed status as 1 and read every page of a window. The realm cannot say
+  so in `requires`, which names realms, not hosts, so check the host before trusting such a count.
 - With **`q`, Chatwoot ignores `status`** and its `all_count` is not the total; the text door sends
   no status and pages until a short page.
