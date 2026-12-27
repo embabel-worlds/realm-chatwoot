@@ -1,15 +1,11 @@
 /*
- * What the team can do to a Chatwoot conversation, carried over unchanged from src/api/
- * (conversation.ts and chatwoot.ts), where the compiled bundle declares them. A realm.ts realm
- * builds its types from wasm/handlers.ts and not from that bundle, so the same commands live here
- * too, with the same names, arguments, doc comments and Chatwoot calls; ChatwootConversation in
- * handlers.ts extends this class. Each calls one of the realm's write operations in
- * apis/chatwoot.json.
+ * What the team can do to a Chatwoot conversation. ChatwootConversation in handlers.ts extends this
+ * class. Each command calls one of the realm's write operations in apis/chatwoot.json.
  *
  * Writing to the customer and writing for the team are different methods, not a flag: `addNote`
  * is only ever seen by agents, and `reply` is the one call that reaches the customer.
  */
-import { Entity } from "@embabel/realm-types";
+import { Entity, Reads } from "@embabel/realm-types";
 
 /** Who a conversation goes to: an agent, a team, or both. */
 export interface Assignee {
@@ -50,6 +46,7 @@ export class ChatwootConversationCommands extends Entity {
   /**
    * Who/what this entity is connected to, related to, or works with in the knowledge graph. Inherited by every pack type, so a new type is graph- navigable for free. Walks outward `hops` (1–3, default 1); optionally filter relationship types (CSV) and cap with `limit`. Returns the connected nodes nearest-first; empty if this node isn't persisted yet.
    */
+  @Reads()
   async neighbors(args?: { hops?: number; relTypes?: string; limit?: number }): Promise<Neighbor[]> {
     return kg(this.gateway).neighbors({ id: this.id, ...(args ?? {}) });
   }

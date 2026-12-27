@@ -16,10 +16,12 @@ const cases = await q("MATCH (c:SupportCase) WHERE c.accountKey = $a RETURN c", 
 ```
 
 A company's domain is its `accountKey`, matched exactly. If you only have a name, `view_run`
-`ChatwootFindCompany` with `{ name }`: candidate company names and domains, no counts, `exactName`
-marking the one named exactly as asked. A name that differs by a legal suffix, a prefix or a code is a
-**different company** with a different domain: never report its cases as the asked one's. No company
-named exactly, or no cases for the exact domain, is the answer.
+`ChatwootFindCompany` with `{ name }`: the company of exactly that name and its domain (`account`),
+or a row whose `note` says nobody has the name. `ChatwootCompanyCases` takes the name directly and
+lists its cases. Only add `similar: true` when asked for names like it; they come in
+`similarCompany`. A name that differs by a legal suffix, a prefix or a code is a **different
+company** with a different domain: never report its cases as the asked one's. No company named
+exactly, or no cases for the exact domain, is the answer.
 
 ## 2. Call its methods
 
@@ -27,7 +29,7 @@ named exactly, or no cases for the exact domain, is the answer.
 |---|---|---|
 | "Is the customer waiting on us? since when?" | `await c.awaitingReply()` | `awaiting` (true/false), `waitingSince`, `hoursWaiting`, `unansweredCustomerMessages`, the last customer message and our last visible reply |
 | "How many open cases does this company have?" | `await c.accountOpenCases()` | open / pending / escalated counts and the cases |
-| "Is it escalated?" | `await c.isEscalated()` | open at urgent or high priority |
-| "How long has it been open?" | `await c.age()` | `daysOpen`, `daysSinceUpdate`, `waitingOn` |
+| "Is it escalated?" | read `c.status` and `c.priority` | escalated is open at urgent or high priority |
+| "How long has it been open?" | read `c.openedOn` | the day it was opened; count from there |
 
 One script: find, then call. Caseload-wide questions (busiest companies, totals) are the realm's views.

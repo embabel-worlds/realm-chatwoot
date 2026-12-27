@@ -6,9 +6,10 @@
  *
  * A method reads this realm's own types through `this.gateway.realm.query`, going back to the case
  * through its company's door (ChatwootCompanyCases, keyed by the case's accountKey), so it costs
- * one company's calls and never reads the desk. Whether a case is escalated and how long it has run
- * are the business vocabulary's SupportCase.isEscalated() and age(), which this type inherits.
+ * one company's calls and never reads the desk. The methods that only read say so with `@Reads()`:
+ * the host runs them with writes refused.
  */
+import { Reads } from "@embabel/realm-types";
 import { ChatwootConversationCommands } from "./commands.ts";
 import { CAP, num, read, text, uncapped } from "./read.ts";
 
@@ -41,6 +42,7 @@ export class ChatwootConversation extends ChatwootConversationCommands {
    * are not replies), and how many customer messages have come since that reply. No response-time
    * expectation is declared, so no breach is judged.
    */
+  @Reads()
   async awaitingReply() {
     const { account, id } = located(this);
     const rows = await read(this.gateway, `conversation ${id}'s thread`,
@@ -77,6 +79,7 @@ export class ChatwootConversation extends ChatwootConversationCommands {
    * newest opened. With counts of open, pending and escalated (open at urgent or high priority,
    * the vocabulary's escalation rule). Whether this is one problem or one of several.
    */
+  @Reads()
   async accountOpenCases() {
     const { account, id } = located(this);
     const rows = await read(this.gateway, `${account}'s cases`,

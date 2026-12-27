@@ -17,17 +17,17 @@ calls and never reads the desk.
 - `accountOpenCases()` gives the open and pending cases of the same company. It answers whether
   this is one problem or one of several, which is the account's open caseload, a concept the
   vocabulary and account-health both use.
-- `isEscalated()` and `age()` come from the vocabulary's SupportCase, and every helpdesk's case
-  inherits them.
 
-Writes are left out. A case with no accountKey cannot be re-read through its company, and its
-methods say so. A method whose read did not complete throws instead of answering from part of the
-data.
+Whether a case is escalated and how long it has been open are rules of the vocabulary's SupportCase, so
+they are not repeated here: read `status`, `priority` and `openedOn`, or `escalated` in
+`accountOpenCases()`.
 
-## Carried over unchanged
+Both are declared `@Reads()`: the host runs them with writes refused. A case with no accountKey
+cannot be re-read through its company, and its methods say so. A method whose read did not complete
+throws instead of answering from part of the data.
 
-The realm's compiled bundle (src/api/, dist/) already gives its types commands, and `neighbors()` on
-every type. A realm.ts realm builds its types from wasm/handlers.ts instead of that bundle, so
-`wasm/commands.ts` carries the same commands over: same names, arguments and doc comments, calling
-the same write operations. With it, these types keep every method they had and gain the ones above.
-None of these commands is called while the methods are verified.
+## Commands
+
+`wasm/commands.ts` holds what the team can do to a conversation (`assign`, `unassign`, `addNote`,
+`reply`) and `neighbors()`, which every type has. Each command calls one of the realm's write
+operations. `neighbors()` only reads, and says so.
