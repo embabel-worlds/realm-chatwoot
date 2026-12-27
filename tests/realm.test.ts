@@ -58,10 +58,10 @@ describe("the methods", () => {
 
 describe("apis/apis.yml", () => {
   // A POST not listed counts as a write, and the host refuses a @Reads() method whose producer writes.
-  it("lists every operation, and as a write exactly those that declare an effect", () => {
+  it("lists every operation, and as a POST that only reads just the search the @Reads() methods use", () => {
     const [entry] = parse(apis);
     const writes = Object.keys(operations).filter((id) => operations[id]["x-embabel-effect"]);
-    expect([...entry["write-operation-ids"]].sort()).toEqual(writes.sort());
+    expect([...entry["write-operation-ids"]].sort()).toEqual(["chatwootContactsFilter", ...writes].sort());
     expect([...entry["operation-ids"], ...entry["write-operation-ids"]].sort()).toEqual(Object.keys(operations).sort());
   });
 });

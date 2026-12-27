@@ -17,14 +17,15 @@
   type: openapi
   auth: api-key
   token-env: CHATWOOT_API_TOKEN
-  # Every operation of the spec. The two filters are POSTs that only read: listed here and not in
-  # write-operation-ids, they count as reads, so a method declared @Reads() may use the producers
-  # that call them.
+  # Every operation of the spec. The conversation filter is a POST that only reads: listed here, it counts
+  # as a read, so a method declared @Reads() may use the producers that call it, and anyone who may call this
+  # API may call it without asking. The contact filter only reads too, but no such method needs it, so it
+  # stays with the writes and asks as before.
   operation-ids:
     - chatwootConversationsList
     - chatwootConversationsFilter
     - chatwootConversationMessages
-    - chatwootContactsFilter
   write-operation-ids:
+    - chatwootContactsFilter
     - chatwootMessageCreate
     - chatwootConversationAssign
