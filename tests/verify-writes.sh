@@ -5,7 +5,7 @@
 # Against a scratch conversation, never a seeded one: Chatwoot cannot backdate, and a note on a
 # seeded conversation would move its last activity to now, which is exactly what the quiet and
 # silent arcs are measured by. The scratch contact is deleted at the end, and its conversation
-# goes with it.
+# goes with it. The note is held for the owner's approval, which the script gives: sign in as the owner.
 #
 #   CHATWOOT=http://127.0.0.1:3100 CHATWOOT_ACCOUNT_ID=1 CHATWOOT_API_TOKEN=... \
 #   APPLIANCE=http://127.0.0.1:11043 AUTH=user:pass sh tests/verify-writes.sh   (or APPLIANCE_TOKEN=...)
@@ -27,7 +27,7 @@ cw() { # method path [json]
 }
 # Through the appliance, the way a routine calls it; the auth flags follow the operation and body.
 verb() { op=$1; body=$2; shift 2
-  curl -s -X POST "$APPLIANCE/api/v1/tools/chatwoot_$op" "$@" -H 'Content-Type: application/json' -d "$body"
+  curl -s -X POST "$APPLIANCE/api/v1/tools/chatwootcases_$op" "$@" -H 'Content-Type: application/json' -d "$body"
 }
 field() { python3 -c "import json,sys; d=json.load(sys.stdin); print($1)"; }
 
@@ -47,9 +47,14 @@ verb chatwootConversationAssign "{\"conversation_id\":$CONV,\"assignee_id\":0}" 
 UNASSIGNED=$(cw GET /conversations/$CONV | field "(d['meta'].get('assignee') or {}).get('id')")
 check "assignee_id 0 unassigns it" "None" "$UNASSIGNED"
 
-echo "-- chatwootMessageCreate: a private note, which the customer never sees"
-MSG=$(verb chatwootMessageCreate "{\"conversation_id\":$CONV,\"content\":\"$TAG\",\"message_type\":\"outgoing\",\"private\":true}" "$@" | field "d['result']['id']")
+echo "-- chatwootMessageCreate: a private note, which waits for the owner and then goes out once"
+REQUEST=$(verb chatwootMessageCreate "{\"conversation_id\":$CONV,\"content\":\"$TAG\",\"message_type\":\"outgoing\",\"private\":true}" "$@" | field "d['result']['requested']")
+WAITING=$(cw GET /conversations/$CONV/messages | field "sum(m['content']=='$TAG' for m in d['payload'])")
+check "nothing is sent before the owner approves" "0" "$WAITING"
+MSG=$(curl -s -X POST "$APPLIANCE/api/v1/requests/$REQUEST/decision" "$@" -H 'Content-Type: application/json' -d '{"decision":"approve"}' \
+  | field "json.loads(d['request']['result'])['id']")
 ROW=$(cw GET /conversations/$CONV/messages)
+check "note was sent once" "1" "$(echo "$ROW" | field "sum(m['content']=='$TAG' for m in d['payload'])")"
 check "note is in the conversation" "$TAG" "$(echo "$ROW" | field "[m['content'] for m in d['payload'] if m['id']==$MSG][0]")"
 check "note is private" "True" "$(echo "$ROW" | field "[m['private'] for m in d['payload'] if m['id']==$MSG][0]")"
 check "note is the team's (outgoing)" "1" "$(echo "$ROW" | field "[m['message_type'] for m in d['payload'] if m['id']==$MSG][0]")"

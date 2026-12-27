@@ -1,6 +1,6 @@
 ---
 name: chatwoot-support
-description: Answer support questions about one conversation or one company's cases — is the customer waiting on us and since when, is it escalated, how long has it run, how many open cases does the company have — by finding the Chatwoot conversation, then calling methods on it.
+description: Answer support questions about one conversation or one company's cases — is the customer waiting on us and since when, is it escalated, how long has it run, how many open cases does the company have — by finding the Chatwoot conversation, then calling methods on it. Also to leave a note on it, reply to the customer or assign it.
 ---
 
 # Chatwoot support — find the case, then ask the case
@@ -32,10 +32,19 @@ exactly, or no cases for the exact domain, is the answer.
 | "Is it escalated?" | read `c.status` and `c.priority` | escalated is open at urgent or high priority |
 | "How long has it been open?" | read `c.openedOn` | the day it was opened; count from there |
 
-To write, don't call `c.addNote()`, `c.reply()`, `c.assign()` or `c.unassign()`: Worlds refuses them for
-now. Call the realm's operations, with the conversation's number as `conversation_id`:
-`chatwootMessageCreate` with `content`, `message_type: "outgoing"` and `private` (`true` is a note only
-agents see; `false` reaches the customer and cannot be recalled), or `chatwootConversationAssign` with
-`assignee_id` or `team_id` (`assignee_id: 0` unassigns).
+## 3. Write to it
+
+| To | Call | Asks the owner? |
+|---|---|---|
+| leave a note only agents see | `await c.addNote("…")` | every time |
+| answer the customer (cannot be recalled) | `await c.reply("…")` | every time |
+| give it to an agent or a team | `await c.assign({ agentId })` or `await c.assign({ teamId })` | no |
+| take it from its agent | `await c.unassign()` | no |
+
+Read `sent` in the answer. `sent: false` with `status: "pending"` means the owner has been asked and
+**nothing has gone out**: say it is waiting for their approval, never that it was sent. Don't rephrase it
+and call again: that asks a second time, and both could be sent. The same call with the same words is safe: it says
+`approved` (sent, once), `rejected` (not sent; `note` says why) or `unknown` (look in Chatwoot).
+An answer with `requested` instead of `sent` means the call itself waits for the owner; nothing was sent.
 
 One script: find, then call. Caseload-wide questions (busiest companies, totals) are the realm's views.

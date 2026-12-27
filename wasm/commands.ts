@@ -1,16 +1,43 @@
 /*
  * What the team can do to a Chatwoot conversation. ChatwootConversation in handlers.ts extends this
- * class. Each command calls one of the realm's write operations in apis/chatwoot.json.
+ * class. Each command calls one of the operations of apis/chatwoot-writes.json, which realm.ts
+ * declares as the API `chatwootcases`. An operation's fields go under `body`; its path parameter doesn't.
  *
  * Writing to the customer and writing for the team are different methods, not a flag: `addNote`
  * is only ever seen by agents, and `reply` is the one call that reaches the customer.
+ *
+ * Both ask the owner every time, because chatwootMessageCreate says `approval: always`. The host then
+ * answers the call at once with the request it made, not with Chatwoot's message, so what a command
+ * returns says which of the two it is.
  */
 import { Entity, Reads } from "@embabel/realm-types";
 
-/** Who a conversation goes to: an agent, a team, or both. */
+/** Who a conversation goes to: an agent or a team. Chatwoot takes one of them at a time. */
 export interface Assignee {
   agentId?: number;
   teamId?: number;
+}
+
+/** What became of a command. */
+export interface Outcome {
+  /** Whether Chatwoot has it: false while it waits for the owner and after a no, and when that is `unknown`. */
+  sent: boolean;
+  /**
+   * `sent` when it went out now. Otherwise where the owner's answer stands: `pending`, `approved` (it was
+   * sent when they approved it, and not again now), `rejected`, `expired`, `failed`, or `unknown` (sent, and no
+   * answer came back, so look in Chatwoot). `unassigned`: the agent asked for is not one, and nobody has it now.
+   */
+  status: string;
+  /** The request in Approvals, when the owner was asked. */
+  request: string | null;
+  /** Where the request stands, in the host's words, or why nobody has the conversation. */
+  note: string | null;
+}
+
+/** What became of a message. */
+export interface MessageOutcome extends Outcome {
+  /** Chatwoot's id of the message once it was sent, or null when it wasn't or its id is not known. */
+  messageId: number | null;
 }
 
 interface Neighbor {
@@ -21,7 +48,8 @@ interface Neighbor {
   relPath?: string[];
 }
 
-const chatwoot = (gateway: unknown) => (gateway as { chatwoot: Record<string, (args: unknown) => Promise<any>> }).chatwoot;
+type Answer = Record<string, unknown> | null;
+const chatwoot = (gateway: unknown) => (gateway as { chatwootcases: Record<string, (args: unknown) => Promise<Answer>> }).chatwootcases;
 const kg = (gateway: unknown) => (gateway as { kg: { neighbors(args: unknown): Promise<Neighbor[]> } }).kg;
 
 /** The conversation's Chatwoot id. The graph carries ids as strings; Chatwoot's are integers. */
@@ -31,13 +59,31 @@ function chatwootId(id: unknown): number {
   return n;
 }
 
-async function post(gateway: unknown, id: unknown, text: string, internal: boolean): Promise<number> {
-  if (!text.trim()) throw new Error("a message needs some text");
-  const message = await chatwoot(gateway).chatwootMessageCreate({
-    conversation_id: chatwootId(id), content: text, message_type: "outgoing", private: internal,
-  });
-  return message.id;
+const said = (v: unknown): string | null => (typeof v === "string" && v !== "" ? v : null);
+
+/** Chatwoot's answer, or the host's when the call is held for the owner, which it marks `held: true`. */
+function outcome(answer: Answer): Outcome {
+  if (answer?.held !== true) return { sent: true, status: "sent", request: null, note: null };
+  const status = said(answer.status) ?? "unknown";
+  return { sent: status === "approved", status, request: said(answer.request), note: said(answer.note) };
 }
+
+/** The id in Chatwoot's message: the answer itself, or what an approved request keeps of it as text, which may be cut short. */
+function messageId(answer: Answer): number | null {
+  const id = answer?.held === true ? /^\s*\{\s*"id":\s*(\d+)/.exec(said(answer.result) ?? "")?.[1] : answer?.id;
+  return id === undefined || id === null ? null : Number(id);
+}
+
+async function post(gateway: unknown, id: unknown, text: string, internal: boolean): Promise<MessageOutcome> {
+  if (typeof text !== "string" || !text.trim()) throw new Error("a message needs some text");
+  const answer = await chatwoot(gateway).chatwootMessageCreate({
+    conversation_id: chatwootId(id), body: { content: text, message_type: "outgoing", private: internal },
+  });
+  return { ...outcome(answer), messageId: messageId(answer) };
+}
+
+const assignment = (gateway: unknown, id: unknown, body: { assignee_id: number } | { team_id: number }): Promise<Answer> =>
+  chatwoot(gateway).chatwootConversationAssign({ conversation_id: chatwootId(id), body });
 
 /** What the team can do to a conversation once found. */
 export class ChatwootConversationCommands extends Entity {
@@ -51,28 +97,32 @@ export class ChatwootConversationCommands extends Entity {
     return kg(this.gateway).neighbors({ id: this.id, ...(args ?? {}) });
   }
 
-  /** Put the conversation in an agent's or a team's queue. The customer is not told. */
-  async assign(to: Assignee): Promise<void> {
-    if (to.agentId === undefined && to.teamId === undefined) throw new Error("assign needs an agentId or a teamId");
-    await chatwoot(this.gateway).chatwootConversationAssign({
-      conversation_id: chatwootId(this.id),
-      ...(to.agentId !== undefined ? { assignee_id: to.agentId } : {}),
-      ...(to.teamId !== undefined ? { team_id: to.teamId } : {}),
-    });
+  /** Put the conversation in an agent's queue, or in a team's: give one of the two. It is done at once, without asking the owner, and the customer is not told. */
+  async assign(to: Assignee): Promise<Outcome> {
+    const { agentId, teamId } = to ?? {};
+    if (agentId !== undefined && teamId !== undefined) throw new Error("assign takes an agentId or a teamId, not both: Chatwoot would keep only the agent");
+    if (agentId === undefined && teamId === undefined) throw new Error("assign needs an agentId or a teamId");
+    if (!((agentId ?? teamId)! > 0)) throw new Error("not a Chatwoot agent or team id; to take the conversation from its agent, call unassign");
+    if (teamId !== undefined) return outcome(await assignment(this.gateway, this.id, { team_id: teamId }));
+    const answer = await assignment(this.gateway, this.id, { assignee_id: agentId! });
+    const done = outcome(answer);
+    // Chatwoot answers an id it has no agent for by assigning nobody, with no error. Returned and not thrown: it was sent.
+    if (done.status !== "sent" || Number(answer?.id) === agentId) return done;
+    return { ...done, status: "unassigned", note: `Chatwoot has no agent ${agentId}, so the conversation is now assigned to nobody` };
   }
 
-  /** Take the conversation out of whoever's queue it is in. */
-  async unassign(): Promise<void> {
-    await chatwoot(this.gateway).chatwootConversationAssign({ conversation_id: chatwootId(this.id), assignee_id: 0 });
+  /** Take the conversation from the agent it is assigned to; its team stays. It is done at once, without asking the owner. */
+  async unassign(): Promise<Outcome> {
+    return outcome(await assignment(this.gateway, this.id, { assignee_id: 0 }));
   }
 
-  /** Add an internal note to the conversation. Only agents see it; the customer never does. */
-  async addNote(text: string): Promise<number> {
+  /** Add an internal note to the conversation, which only agents see. The owner is asked every time: until they approve, nothing is sent and the answer is `sent: false`, `status: "pending"`. Calling again with the same words asks nobody twice and says where that request stands. */
+  async addNote(text: string): Promise<MessageOutcome> {
     return post(this.gateway, this.id, text, true);
   }
 
-  /** Reply to the customer, on the conversation's channel. Once delivered it cannot be recalled. */
-  async reply(text: string): Promise<number> {
+  /** Reply to the customer, on the conversation's channel; once delivered it cannot be recalled. The owner is asked every time: until they approve, nothing is sent and the answer is `sent: false`, `status: "pending"`. Calling again with the same words asks nobody twice and says where that request stands. */
+  async reply(text: string): Promise<MessageOutcome> {
     return post(this.gateway, this.id, text, false);
   }
 }
